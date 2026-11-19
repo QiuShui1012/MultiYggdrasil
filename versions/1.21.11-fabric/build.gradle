@@ -11,6 +11,7 @@ final int authlibVersion = Integer.parseInt(project.property("dependencies.authl
 final String modPlatform = project.modPlatform
 
 apply plugin: unobfuscated ? "dev.architectury.loom-no-remap" : "dev.architectury.loom-remap"
+loom.silentMojangMappingsLicense()
 apply plugin: "com.replaymod.preprocess"
 apply plugin: "io.freefair.lombok"
 
@@ -30,8 +31,6 @@ preprocess {
 
     patternAnnotation.set("com.qiushui1012.mod.multiyggdrasil.util.vap.VAPPattern")
 }
-
-loom.silentMojangMappingsLicense()
 
 repositories {
     mavenLocal()
@@ -69,7 +68,15 @@ repositories {
     mavenCentral()
 }
 
+configurations {
+    shadowing
+}
+
 dependencies {
+    // Bundled libraries
+    shadowing "com.qiushui1012.lib:qualia-ini:1.0.0"
+    implementation "com.qiushui1012.lib:qualia-ini:1.0.0"
+
     // Development environment
     minecraft("com.mojang:minecraft:${project.property("dependencies.minecraft_version")}")
     if (!unobfuscated) mappings loom.officialMojangMappings()
@@ -216,7 +223,7 @@ tasks.named('sourcesJar').configure {
 }
 
 tasks.named('shadowJar', ShadowJar).configure { ShadowJar it ->
-    configurations = []
+    configurations = [project.configurations.shadowing]
 
     from(rootProject.file("LICENSE"))
     from(rootProject.file("LICENSE_authlib-injector"))

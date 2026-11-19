@@ -42,7 +42,7 @@ pluginManagement {
         eachPlugin {
             switch (requested.id.id) {
                 case "com.replaymod.preprocess": {
-                    useModule("com.github.QiuShui1012:preprocessor:${requested.version}")
+                    useModule("com.github.Fallen-Breath:preprocessor:${requested.version}")
                     break
                 }
             }
@@ -75,3 +75,7 @@ for (String version : versions) {
 }
 
 rootProject.name = "MultiYggdrasil"
+
+if (file("../QualiaIni").isDirectory()) {
+    includeBuild("../QualiaIni")
+}

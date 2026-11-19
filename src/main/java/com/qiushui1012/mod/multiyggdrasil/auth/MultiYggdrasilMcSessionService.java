@@ -33,6 +33,7 @@ import com.mojang.authlib.yggdrasil.response.MinecraftTexturesPayload;
 import com.mojang.authlib.yggdrasil.response.ProfileAction;
 import com.mojang.logging.LogUtils;
 import com.mojang.util.UUIDTypeAdapter;
+import com.mojang.util.UndashedUuid;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 
@@ -228,7 +229,7 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
         try {
             MinecraftProfilePropertiesResponse response = null;
             for (String baseUrl : baseUrls) {
-                URL url = HttpAuthenticationService.constantURL(baseUrl + "profile/" + profileId.toString().replace('-', ' '));
+                URL url = HttpAuthenticationService.constantURL(baseUrl + "profile/" + UndashedUuid.toString(profileId));
                 url = HttpAuthenticationService.concatenateURL(url, "unsigned=" + !requireSecure);
                 MinecraftProfilePropertiesResponse responseCache = client.get(url, MinecraftProfilePropertiesResponse.class);
                 if (responseCache == null) continue;

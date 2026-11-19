@@ -100,7 +100,7 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
 
                 try {
                     final ProfileSearchResultsResponse response = client.post(
-                        HttpAuthenticationService.constantURL(searchPageUrl + "minecraft"),
+                        HttpAuthenticationService.constantURL(searchPageUrl),
                         request,
                         ProfileSearchResultsResponse.class
                     );

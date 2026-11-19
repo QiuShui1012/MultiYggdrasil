@@ -25,6 +25,7 @@ package com.qiushui1012.mod.multiyggdrasil.util;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
 
@@ -33,11 +34,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.net.URL;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Optional;
 
@@ -45,6 +50,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class ParseUtil {
     public static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private static final int MAX_ATTEMPTS = 5;
 
     public static String removeNewLines(String input) {
         return input.replace("\n", "")
@@ -91,13 +98,43 @@ public class ParseUtil {
     }
 
     public static Optional<PublicKey> getPublicKey(String url) {
-        try (InputStream in = new URL(url).openConnection().getInputStream()) {
-            return Optional.ofNullable(GSON.fromJson(asString(asBytes(in)), JsonObject.class).getAsJsonPrimitive("signaturePublickey"))
-                .map(JsonPrimitive::getAsString)
-                .map(ParseUtil::parseSignaturePublicKey);
-        } catch (IOException e) {
-            MultiYggdrasil.LOGGER.error("Failed to fetch metadata: {}", String.valueOf(e));
-            throw new IllegalStateException(e);
+        MultiYggdrasil.LOGGER.info("Public Key URL: {}", url);
+
+        Throwable lastFailure = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            HttpClient client = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(20))
+                    .GET()
+                    .build();
+
+                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                JsonObject metadata = GSON.fromJson(response.body(), JsonObject.class);
+                if (metadata == null) {
+                    throw new IllegalStateException("Empty metadata document from " + url);
+                }
+                JsonPrimitive key = metadata.getAsJsonPrimitive("signaturePublickey");
+                if (key == null) {
+                    return Optional.empty();
+                }
+                return Optional.of(parseSignaturePublicKey(key.getAsString()));
+            } catch (JsonParseException | IllegalArgumentException e) {
+                MultiYggdrasil.LOGGER.error("Failed to read metadata from {}", url, e);
+                throw new IllegalStateException(e);
+            } catch (IOException | InterruptedException e) {
+                lastFailure = e;
+                MultiYggdrasil.LOGGER.warn("Failed to fetch metadata from {}. Retrying... ({}/{})", url, attempt, MAX_ATTEMPTS);
+            } finally {
+                client.close();
+            }
         }
+
+        MultiYggdrasil.LOGGER.error("Failed to fetch metadata from {} after {} attempts.", url, MAX_ATTEMPTS, lastFailure);
+        throw new IllegalStateException(lastFailure);
     }
 }

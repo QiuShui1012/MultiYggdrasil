@@ -8,28 +8,34 @@ plugins {
 preprocess {
     strictExtraMappings = false
 
-    var mc12110_fabric = createNode("1.21.10-fabric", 1_21_10, 'mojang')
-    var mc260102_fabric = createNode("26.1.2-fabric", 26_01_02, 'mojang')
-    var mc260200_fabric = createNode("26.2-fabric", 26_02_00, 'mojang')
+    var mc12111_fabric = createNode("1.21.11-fabric", 1_21_11, 'mojang')
+    var mc260102_fabric = createNode("26.1.2-fabric", 26_01_02, null)
+    var mc260200_fabric = createNode("26.2-fabric", 26_02_00, null)
+    var mc260300_fabric = createNode("26.3-fabric", 26_03_00, null)
 
-    mc12110_fabric.link(mc260102_fabric, null)
+    mc12111_fabric.link(mc260102_fabric, null)
     mc260102_fabric.link(mc260200_fabric, null)
+    mc260200_fabric.link(mc260300_fabric, null)
 
-    var mc12110_forge = createNode("1.21.10-forge", 1_21_10, 'mojang')
-    var mc260102_forge = createNode("26.1.2-forge", 26_01_02, 'mojang')
-    var mc260200_forge = createNode("26.2-forge", 26_02_00, 'mojang')
+    var mc12111_forge = createNode("1.21.11-forge", 1_21_11, 'mojang')
+    var mc260102_forge = createNode("26.1.2-forge", 26_01_02, null)
+    var mc260200_forge = createNode("26.2-forge", 26_02_00, null)
+    var mc260300_forge = createNode("26.3-forge", 26_03_00, null)
 
-    mc12110_fabric.link(mc12110_forge, null)
-    mc12110_forge.link(mc260102_forge, null)
+    mc12111_fabric.link(mc12111_forge, null)
+    mc12111_forge.link(mc260102_forge, null)
     mc260102_forge.link(mc260200_forge, null)
+    mc260200_forge.link(mc260300_forge, null)
 
-    var mc12110_neoforge = createNode("1.21.10-neoforge", 1_21_10, 'mojang')
-    var mc260102_neoforge = createNode("26.1.2-neoforge", 26_01_02, 'mojang')
-    var mc260200_neoforge = createNode("26.2-neoforge", 26_02_00, 'mojang')
+    var mc12111_neoforge = createNode("1.21.11-neoforge", 1_21_11, 'mojang')
+    var mc260102_neoforge = createNode("26.1.2-neoforge", 26_01_02, null)
+    var mc260200_neoforge = createNode("26.2-neoforge", 26_02_00, null)
+    var mc260300_neoforge = createNode("26.3-neoforge", 26_03_00, null)
 
-    mc12110_forge.link(mc12110_neoforge, null)
-    mc12110_neoforge.link(mc260102_neoforge, null)
+    mc12111_forge.link(mc12111_neoforge, null)
+    mc12111_neoforge.link(mc260102_neoforge, null)
     mc260102_neoforge.link(mc260200_neoforge, null)
+    mc260200_neoforge.link(mc260300_neoforge, null)
 
     for (final def node in getNodes()) {
         findProject(node.project).ext.mcVersion = node.mcVersion
@@ -115,4 +121,15 @@ tasks.register("copyAllJars", Copy) {
     devlibs.into("devlibs")
     it.with(libs, devlibs)
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
+}
+
+tasks.named("copyAllJars") {
+    it.dependsOn(subprojects.collect { Project p -> "${p.path}:build" })
+}
+
+tasks.register("printVersion") {
+    it.group("${project.property("mod.id")}")
+    it.doLast {
+        println project.property("mod.version").toString() + project.ext.getVersionSuffix.call()
+    }
 }
