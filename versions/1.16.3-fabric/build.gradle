@@ -9,7 +9,7 @@ final int mcVersion = project.mcVersion
 final int authlibVersion = Integer.parseInt(project.property("dependencies.authlib_version") as String)
 final String modPlatform = project.modPlatform
 
-apply plugin: "gg.essential.loom"
+apply plugin: "dev.architectury.loom-remap"
 apply plugin: "com.replaymod.preprocess"
 apply plugin: "io.freefair.lombok"
 
@@ -34,11 +34,6 @@ loom.silentMojangMappingsLicense()
 
 repositories {
     mavenLocal()
-
-    maven {
-        name = "NeoForge"
-        url = "https://maven.neoforged.net/releases"
-    }
 
     maven {
         name = "Legacy Fabric"
@@ -70,10 +65,13 @@ repositories {
 
 configurations {
     shadowing
-    api.extendsFrom shadowing
 }
 
 dependencies {
+    // Bundled libraries
+    shadowing "com.qiushui1012.lib:qualia-ini:1.0.0"
+    implementation "com.qiushui1012.lib:qualia-ini:1.0.0"
+
     // Development environment
     minecraft("com.mojang:minecraft:${project.property("dependencies.minecraft_version")}")
     mappings loom.officialMojangMappings()

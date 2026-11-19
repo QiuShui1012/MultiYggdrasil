@@ -31,6 +31,10 @@ public class BlessingSkinYggdrasilSource extends BaseYggdrasilSource {
         return this.apiRoot + "sessionserver";
     }
 
+    public String getApiRoot() {
+        return this.apiRoot;
+    }
+
     @Override
     public List<String> serialize() {
         List<String> result = new ArrayList<>();

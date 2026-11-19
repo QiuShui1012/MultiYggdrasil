@@ -29,6 +29,7 @@ import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.LogManager;
 import org.jetbrains.annotations.NotNull;
 import com.qiushui1012.mod.multiyggdrasil.util.ParseUtil;
+import com.qiushui1012.mod.multiyggdrasil.util.PublicKeys;
 import com.qiushui1012.mod.multiyggdrasil.util.RequestUtil;
 
 import java.net.InetAddress;
@@ -57,7 +58,6 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
     private final List<URL> joinUrls = new ArrayList<>();
     private final List<URL> checkUrls = new ArrayList<>();
 
-    private final PublicKey publicKey;
     private final Gson gson = new GsonBuilder().registerTypeAdapter(UUID.class, new UUIDTypeAdapter()).create();
     private final LoadingCache<GameProfile, GameProfile> insecureProfiles = CacheBuilder
         .newBuilder()
@@ -81,9 +81,9 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
         }
 
         try {
-            this.publicKey = ParseUtil.parseX509PublicKey(IOUtils.toByteArray(
+            PublicKeys.ALL.add(ParseUtil.parseX509PublicKey(IOUtils.toByteArray(
                 Objects.requireNonNull(YggdrasilMinecraftSessionService.class.getResourceAsStream("/yggdrasil_session_pubkey.der"))
-            ));
+            )));
         } catch (Exception e) {
             throw new Error("Missing/invalid yggdrasil public key!");
         }
@@ -165,7 +165,7 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
                 throw new InsecureTextureException("Signature is missing from textures payload");
             }
 
-            if (!textureProperty.isSignatureValid(publicKey)) {
+            if (!isSignatureValid(textureProperty)) {
                 LOGGER.error("Textures payload has been tampered with (signature invalid)");
                 throw new InsecureTextureException("Textures payload has been tampered with (signature invalid)");
             }
@@ -185,6 +185,15 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
         }
 
         return result.getTextures();
+    }
+
+    private static boolean isSignatureValid(final Property property) {
+        for (final PublicKey key : PublicKeys.ALL) {
+            if (property.isSignatureValid(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
