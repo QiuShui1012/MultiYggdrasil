@@ -49,7 +49,7 @@ public class OfficialYggdrasilSource extends BaseYggdrasilSource {
         List<String> result = new ArrayList<>();
         result.add("type = " + YggdrasilSourceType.OFFICIAL.name());
         if (!Objects.equals(this.accountsHost, YggdrasilEnvironment.PROD.getEnvironment().accountsHost())) {
-            result.add("accountHost = " + this.accountsHost);
+            result.add("accountsHost = " + this.accountsHost);
         }
         if (!Objects.equals(this.sessionHost, YggdrasilEnvironment.PROD.getEnvironment().sessionHost())) {
             result.add("sessionHost = " + this.sessionHost);
