@@ -60,7 +60,7 @@ public class OfficialYggdrasilSource extends BaseYggdrasilSource {
             result.add("authHost = " + this.authHost);
         }
         if (!Objects.equals(this.accountsHost, YggdrasilEnvironment.PROD.getAccountsHost())) {
-            result.add("accountHost = " + this.accountsHost);
+            result.add("accountsHost = " + this.accountsHost);
         }
         if (!Objects.equals(this.sessionHost, YggdrasilEnvironment.PROD.getSessionHost())) {
             result.add("sessionHost = " + this.sessionHost);

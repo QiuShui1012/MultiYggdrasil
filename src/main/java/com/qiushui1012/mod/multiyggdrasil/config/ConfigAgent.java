@@ -1,6 +1,7 @@
 package com.qiushui1012.mod.multiyggdrasil.config;
 
 import com.mojang.authlib.yggdrasil.YggdrasilEnvironment;
+import com.qiushui1012.lib.qualia.ini.Ini;
 import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
 import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
@@ -28,9 +29,51 @@ import java.util.Map;
 import net.fabricmc.loader.api.FabricLoader;
 //#elseif FORGE
 //$$ import net.minecraftforge.fml.loading.FMLPaths;
+//#elseif NEOFORGE
+//$$ import net.neoforged.fml.loading.FMLPaths;
 //#endif
 
 public class ConfigAgent {
+    public static final String FILE_NAME = "multiyggdrasil.ini";
+    public static final String LEGACY_FILE_NAME = "multi-yggdrasil.toml";
+
+    public static Path configDir() {
+        //#if FABRIC
+        return FabricLoader.getInstance().getConfigDir();
+        //#elseif FORGE
+        //$$ return FMLPaths.CONFIGDIR.get();
+        //#elseif NEOFORGE
+        //$$ return FMLPaths.CONFIGDIR.get();
+        //#endif
+    }
+
+    public static Path newConfigPath() {
+        return configDir().resolve(FILE_NAME);
+    }
+
+    public static Path legacyConfigPath() {
+        return configDir().resolve(LEGACY_FILE_NAME);
+    }
+
+    /**
+     * Locates the configuration file to read. The current file name wins; the
+     * legacy name is only consulted when the current file is absent.
+     *
+     * @return the file that exists, or the current file path when neither exists
+     */
+    public static Path resolveConfigPath() {
+        Path current = newConfigPath();
+        if (Files.exists(current)) {
+            return current;
+        }
+        Path legacy = legacyConfigPath();
+        if (Files.exists(legacy)) {
+            MultiYggdrasil.LOGGER.info("Reading legacy config {}. It will be replaced by {} on next save.", legacy, current);
+            return legacy;
+        }
+        return current;
+    }
+
     public static void save(Path configPath, YggdrasilConfig config) {
         tryMkConfigDirs();
         try (BufferedWriter writer = Files.newBufferedWriter(configPath, StandardCharsets.UTF_8)) {
@@ -45,33 +88,27 @@ public class ConfigAgent {
                     writer.newLine();
                 }
             }
-            MultiYggdrasil.LOGGER.info("Successfully saved config");
+            MultiYggdrasil.LOGGER.info("Successfully saved config to {}", configPath);
         } catch (IOException e) {
             MultiYggdrasil.LOGGER.warn("Cannot save config to {}.", configPath, e);
         }
     }
 
     private static void tryMkConfigDirs() {
-        if (
-            !FabricLoader.getInstance().getConfigDir().toFile().exists()
-            && !FabricLoader.getInstance().getConfigDir().toFile().mkdirs()
-        ) {
-            MultiYggdrasil.LOGGER.warn("Cannot mk config dirs. Path: {}", FabricLoader.getInstance().getConfigDir());
+        Path dir = configDir();
+        if (!Files.exists(dir) && !dir.toFile().mkdirs()) {
+            MultiYggdrasil.LOGGER.warn("Cannot mk config dirs. Path: {}", dir);
         }
     }
 
     public static YggdrasilConfig parse(Path configPath) {
         Map<String, Map<String, String>> configRaw;
         try {
-            configRaw = IniParser.parseRaw(configPath);
+            configRaw = Ini.parse(configPath);
         } catch (IOException | IllegalArgumentException e) {
-            MultiYggdrasil.LOGGER.warn("Cannot load config. Use default config.", e);
+            MultiYggdrasil.LOGGER.warn("Cannot load config {}. Use default config.", configPath, e);
             //#if AUTHLIB >= 31100
-            //$$ for (BaseYggdrasilSource source : YggdrasilConfig.DEFAULT.getSources()) {
-            //$$     if (source instanceof BlessingSkinYggdrasilSource blessing) {
-            //$$         ConfigAgent.addPublicKey(blessing.getName(), blessing.getApiRoot());
-            //$$     }
-            //$$ }
+            //$$ fetchDefaultPublicKeys();
             //#endif
             return YggdrasilConfig.DEFAULT;
         }
@@ -103,43 +140,16 @@ public class ConfigAgent {
             try {
                 ordinal = Integer.parseInt(ordinalRaw);
             } catch (NumberFormatException e) {
-                MultiYggdrasil.LOGGER.warn("The ordinal of Yggdrasil source {} cannot be lesser than 0. Skipped.", name, e);
+                MultiYggdrasil.LOGGER.warn("The ordinal of Yggdrasil source {} is not a valid number. Skipped.", name, e);
                 continue;
             }
 
             switch (type) {
                 case OFFICIAL:
-                    String authHost = config.get("authHost");
-                    if (authHost == null) {
-                        authHost = YggdrasilEnvironment.PROD.getAuthHost();
-                    }
-                    if (authHost.endsWith("/")) {
-                        authHost = authHost.substring(0, authHost.length() - 1);
-                    }
-
-                    String accountsHost = config.get("accountsHost");
-                    if (accountsHost == null) {
-                        accountsHost = YggdrasilEnvironment.PROD.getAccountsHost();
-                    }
-                    if (accountsHost.endsWith("/")) {
-                        accountsHost = accountsHost.substring(0, accountsHost.length() - 1);
-                    }
-
-                    String sessionHost = config.get("sessionHost");
-                    if (sessionHost == null) {
-                        sessionHost = YggdrasilEnvironment.PROD.getSessionHost();
-                    }
-                    if (sessionHost.endsWith("/")) {
-                        sessionHost = sessionHost.substring(0, sessionHost.length() - 1);
-                    }
-
-                    String servicesHost = config.get("servicesHost");
-                    if (servicesHost == null) {
-                        servicesHost = YggdrasilEnvironment.PROD.getServicesHost();
-                    }
-                    if (servicesHost.endsWith("/")) {
-                        servicesHost = servicesHost.substring(0, servicesHost.length() - 1);
-                    }
+                    String authHost = trimTrailingSlash(config.get("authHost"), YggdrasilEnvironment.PROD.getAuthHost());
+                    String accountsHost = trimTrailingSlash(config.get("accountsHost"), YggdrasilEnvironment.PROD.getAccountsHost());
+                    String sessionHost = trimTrailingSlash(config.get("sessionHost"), YggdrasilEnvironment.PROD.getSessionHost());
+                    String servicesHost = trimTrailingSlash(config.get("servicesHost"), YggdrasilEnvironment.PROD.getServicesHost());
 
                     sources.add(new OfficialYggdrasilSource(
                         name,
@@ -168,7 +178,25 @@ public class ConfigAgent {
         return new YggdrasilConfig(sources);
     }
 
+    private static String trimTrailingSlash(String host, String fallback) {
+        if (host == null) {
+            host = fallback;
+        }
+        if (host.endsWith("/") && host.length() > 1) {
+            return host.substring(0, host.length() - 1);
+        }
+        return host;
+    }
+
     //#if AUTHLIB >= 31100
+    //$$ private static void fetchDefaultPublicKeys() {
+    //$$     for (BaseYggdrasilSource source : YggdrasilConfig.DEFAULT.getSources()) {
+    //$$         if (source instanceof BlessingSkinYggdrasilSource blessing) {
+    //$$             ConfigAgent.addPublicKey(blessing.getName(), blessing.getApiRoot());
+    //$$         }
+    //$$     }
+    //$$ }
+    //$$
     //$$ private static void addPublicKey(String name, String blessingApiRoot) {
     //$$     Optional<PublicKey> key = ParseUtil.getPublicKey(blessingApiRoot);
     //$$     if (key.isEmpty()) {
