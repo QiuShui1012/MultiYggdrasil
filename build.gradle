@@ -1,5 +1,5 @@
 plugins {
-    alias libs.plugins.essential apply false
+    alias libs.plugins.architectury.remap apply false
     alias libs.plugins.preprocessor
     alias libs.plugins.lombok
 }
@@ -139,4 +139,15 @@ tasks.register("copyAllJars", Copy) {
     devlibs.into("devlibs")
     it.with(libs, devlibs)
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
+}
+
+tasks.named("copyAllJars") {
+    it.dependsOn(subprojects.collect { Project p -> "${p.path}:build" })
+}
+
+tasks.register("printVersion") {
+    it.group("${project.property("mod.id")}")
+    it.doLast {
+        println project.property("mod.version").toString() + project.ext.getVersionSuffix.call()
+    }
 }
