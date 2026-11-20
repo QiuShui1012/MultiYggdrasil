@@ -67,8 +67,8 @@ configurations {
 
 dependencies {
     // Bundled libraries
-    shadowing "com.qiushui1012.lib:qualia-ini:1.0.0"
-    implementation "com.qiushui1012.lib:qualia-ini:1.0.0"
+    shadowing "com.qiushui1012.lib:qualia-ini:1.1.0"
+    implementation "com.qiushui1012.lib:qualia-ini:1.1.0"
 
     // Development environment
     minecraft("com.mojang:minecraft:${project.property("dependencies.minecraft_version")}")
