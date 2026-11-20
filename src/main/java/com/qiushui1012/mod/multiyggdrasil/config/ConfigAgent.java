@@ -2,6 +2,7 @@ package com.qiushui1012.mod.multiyggdrasil.config;
 
 import com.mojang.authlib.yggdrasil.YggdrasilEnvironment;
 import com.qiushui1012.lib.qualia.ini.Ini;
+import com.qiushui1012.lib.qualia.ini.IniSection;
 import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
 import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
@@ -17,7 +18,6 @@ import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 
 import com.qiushui1012.mod.multiyggdrasil.auth.MultiYggdrasilServicesKeyInfo;
@@ -100,9 +100,9 @@ public class ConfigAgent {
     }
 
     public static YggdrasilConfig parse(Path configPath) {
-        Map<String, Map<String, String>> configRaw;
+        Ini ini;
         try {
-            configRaw = Ini.parse(configPath);
+            ini = Ini.parse(configPath);
         } catch (IOException | IllegalArgumentException e) {
             MultiYggdrasil.LOGGER.warn("Cannot load config {}. Use default config.", configPath, e);
             for (BaseYggdrasilSource source : YggdrasilConfig.DEFAULT.sources()) {
@@ -114,11 +114,11 @@ public class ConfigAgent {
         }
 
         List<BaseYggdrasilSource> sources = new ArrayList<>();
-        for (String name : configRaw.keySet()) {
-            Map<String, String> config = configRaw.get(name);
+        for (String name : ini.names()) {
+            IniSection config = ini.section(name);
             if (name.contains(".")) MultiYggdrasil.LOGGER.warn("Yggdrasil source key should not contains '.', got {}", name);
 
-            String typeRaw = config.get("type");
+            String typeRaw = config.getString("type", null);
             if (typeRaw == null) {
                 MultiYggdrasil.LOGGER.warn("The type of Yggdrasil source {} is not set. Skipped.", name);
                 continue;
@@ -131,24 +131,23 @@ public class ConfigAgent {
                 continue;
             }
 
-            String ordinalRaw = config.get("ordinal");
-            if (ordinalRaw == null) {
+            if (!config.has("ordinal")) {
                 MultiYggdrasil.LOGGER.warn("The ordinal of Yggdrasil source {} is not set. Skipped.", name);
                 continue;
             }
             int ordinal;
             try {
-                ordinal = Integer.parseInt(ordinalRaw);
-            } catch (NumberFormatException e) {
+                ordinal = config.getInt("ordinal", 0);
+            } catch (IllegalArgumentException e) {
                 MultiYggdrasil.LOGGER.warn("The ordinal of Yggdrasil source {} is not a valid number. Skipped.", name, e);
                 continue;
             }
 
             switch (type) {
                 case OFFICIAL:
-                    String accountsHost = trimTrailingSlash(config.get("accountsHost"), YggdrasilEnvironment.PROD.getEnvironment().accountsHost());
-                    String sessionHost = trimTrailingSlash(config.get("sessionHost"), YggdrasilEnvironment.PROD.getEnvironment().sessionHost());
-                    String servicesHost = trimTrailingSlash(config.get("servicesHost"), YggdrasilEnvironment.PROD.getEnvironment().servicesHost());
+                    String accountsHost = trimTrailingSlash(config.getString("accountsHost", null), YggdrasilEnvironment.PROD.getEnvironment().accountsHost());
+                    String sessionHost = trimTrailingSlash(config.getString("sessionHost", null), YggdrasilEnvironment.PROD.getEnvironment().sessionHost());
+                    String servicesHost = trimTrailingSlash(config.getString("servicesHost", null), YggdrasilEnvironment.PROD.getEnvironment().servicesHost());
 
                     sources.add(new OfficialYggdrasilSource(
                         name,
@@ -159,7 +158,7 @@ public class ConfigAgent {
                     ));
                     break;
                 case BLESSING_SKIN:
-                    String apiRoot = config.get("apiRoot");
+                    String apiRoot = config.getString("apiRoot", null);
                     if (apiRoot == null) {
                         MultiYggdrasil.LOGGER.warn("The apiRoot of BlessingSkin Yggdrasil source {} is not set. Skipped.", name);
                         continue;
