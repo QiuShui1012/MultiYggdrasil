@@ -1,7 +1,10 @@
 package com.qiushui1012.mod.multiyggdrasil.util;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import org.junit.Before;
+import com.google.gson.JsonParseException;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.io.UncheckedIOException;
@@ -14,15 +17,14 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 
 public class ParseUtilTest {
-    private PublicKey key;
-    private JsonObject metadata;
+    private static PublicKey key;
+    private final JsonObject metadata = new JsonObject();
 
-    @Before
-    public void setUp() throws Exception {
+    @BeforeClass
+    public static void generateKey() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         key = generator.generateKeyPair().getPublic();
-        metadata = new JsonObject();
     }
 
     private String pem() {
@@ -59,5 +61,15 @@ public class ParseUtilTest {
         metadata.addProperty("signaturePublickey", "not a key");
         metadata.addProperty("signaturePublicKey", pem());
         assertThrows(UncheckedIOException.class, () -> ParseUtil.parseMetadataPublicKey(metadata));
+    }
+
+    @Test
+    public void rejectsNonStringKeysWithoutFallingBack() {
+        metadata.addProperty("signaturePublicKey", pem());
+        metadata.add("signaturePublickey", JsonNull.INSTANCE);
+        assertThrows(JsonParseException.class, () -> ParseUtil.parseMetadataPublicKey(metadata));
+        metadata.remove("signaturePublickey");
+        metadata.add("signaturePublicKey", new JsonArray());
+        assertThrows(JsonParseException.class, () -> ParseUtil.parseMetadataPublicKey(metadata));
     }
 }
