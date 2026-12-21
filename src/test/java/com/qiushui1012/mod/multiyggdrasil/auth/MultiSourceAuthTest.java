@@ -1,5 +1,7 @@
 package com.qiushui1012.mod.multiyggdrasil.auth;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import com.mojang.authlib.Agent;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.ProfileLookupCallback;
@@ -7,12 +9,14 @@ import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
 import com.mojang.authlib.minecraft.MinecraftSessionService;
 import com.qiushui1012.mod.multiyggdrasil.util.vap.VersionUtil;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -36,6 +40,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -60,14 +65,20 @@ public class MultiSourceAuthTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         reply("/", 503, "");
         server.start();
-        String root = "http://127.0.0.1:" + server.getAddress().getPort();
-        String first = root + "/first";
-        String second = root + "/second";
-        String third = root + "/third";
         server.createContext("/publickeys", exchange -> {
             exchange.sendResponseHeaders(204, -1);
             exchange.close();
         });
+        service = createService();
+        sessions = service.createMinecraftSessionService();
+        user = (MultiYggdrasilUserAuth) service.createUserAuthentication(Agent.MINECRAFT);
+    }
+
+    private MultiYggdrasilAuthService createService() {
+        String root = "http://127.0.0.1:" + server.getAddress().getPort();
+        String first = root + "/first";
+        String second = root + "/second";
+        String third = root + "/third";
         // authlib 在构造认证服务时会异步请求自己的公钥，测试期间也必须限定到回环地址。
         Properties previous = System.getProperties();
         try {
@@ -76,7 +87,7 @@ public class MultiSourceAuthTest {
             for (String host : Arrays.asList("auth", "account", "session", "services")) {
                 System.setProperty("minecraft.api." + host + ".host", root);
             }
-            service = new MultiYggdrasilAuthService(Proxy.NO_PROXY, "client", Arrays.asList(
+            return new MultiYggdrasilAuthService(Proxy.NO_PROXY, Arrays.asList(
                 VersionUtil.createEnv(first, first, first, first, "first"),
                 VersionUtil.createEnv(second, second, second, second, "second"),
                 VersionUtil.createEnv(third, third, third, third, "third")
@@ -84,8 +95,6 @@ public class MultiSourceAuthTest {
         } finally {
             System.setProperties(previous);
         }
-        sessions = service.createMinecraftSessionService();
-        user = (MultiYggdrasilUserAuth) service.createUserAuthentication(Agent.MINECRAFT);
     }
 
     @After
@@ -94,14 +103,28 @@ public class MultiSourceAuthTest {
     }
 
     private void reply(String path, int status, String body) {
+        server.createContext(path, exchange -> send(exchange, status, body));
+    }
+
+    private void replyWithToken(String path, String accessToken) {
         server.createContext(path, exchange -> {
-            requests.add(exchange.getRequestURI());
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
-            try (OutputStream output = exchange.getResponseBody()) {
-                output.write(bytes);
+            try (InputStreamReader reader = new InputStreamReader(exchange.getRequestBody(), StandardCharsets.UTF_8)) {
+                JsonObject request = new Gson().fromJson(reader, JsonObject.class);
+                JsonObject response = new JsonObject();
+                response.add("clientToken", request.get("clientToken"));
+                response.addProperty("accessToken", accessToken);
+                send(exchange, 200, response.toString());
             }
         });
+    }
+
+    private void send(HttpExchange exchange, int status, String body) throws IOException {
+        requests.add(exchange.getRequestURI());
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(bytes);
+        }
     }
 
     //#if AUTHLIB >= 40000
@@ -140,6 +163,22 @@ public class MultiSourceAuthTest {
         server.removeContext("/first" + CHECK);
         reply("/first" + CHECK, 503, "{}");
         assertThrows(AuthenticationUnavailableException.class, () -> sessions.hasJoinedServer(player, "server", null));
+    }
+
+    private void redirect(String path, String location) {
+        server.createContext(path, exchange -> {
+            exchange.getResponseHeaders().set("Location", location);
+            send(exchange, 307, "");
+        });
+    }
+
+    @Test
+    public void joinDoesNotForwardCredentialsToRedirectTarget() throws Exception {
+        redirect("/first" + JOIN, "/unconfigured");
+        reply("/unconfigured", 204, "");
+        reply("/second" + JOIN, 204, "");
+        sessions.joinServer(player, "token", "server");
+        assertEquals(Arrays.asList(URI.create("/first" + JOIN), URI.create("/second" + JOIN)), requests);
     }
 
     @Test
@@ -183,7 +222,8 @@ public class MultiSourceAuthTest {
     public void skipsEmptyAndIncompleteBatchResults() {
         reply("/first/profiles/minecraft", 204, "");
         reply("/second/profiles/minecraft", 200, "[{\"name\":\"example\"}," + PROFILE.replace("example", "other") + "]");
-        reply("/third/profiles/minecraft", 200, "[" + PROFILE + "]");
+        redirect("/third/profiles/minecraft", "/lookup");
+        reply("/lookup", 200, "[" + PROFILE + "]");
         List<GameProfile> found = new ArrayList<>();
         service.createProfileRepository().findProfilesByNames(new String[]{"example"}, Agent.MINECRAFT, new ProfileLookupCallback() {
             @Override
@@ -201,8 +241,8 @@ public class MultiSourceAuthTest {
 
     @Test
     public void authenticationAndRefreshRequireValidTokens() throws Exception {
-        reply("/first/authenticate", 200, "{\"clientToken\":\"client\"}");
-        reply("/second/authenticate", 200, "{\"clientToken\":\"client\",\"accessToken\":\"initial\"}");
+        reply("/first/authenticate", 200, "{}");
+        replyWithToken("/second/authenticate", "initial");
         user.setUsername("example");
         user.setPassword("example");
         user.logIn();
@@ -211,9 +251,32 @@ public class MultiSourceAuthTest {
         reply("/second/validate", 403, DENIED);
         reply("/third/validate", 403, DENIED);
         reply("/first/refresh", 200, "{}");
-        reply("/second/refresh", 200, "{\"clientToken\":\"client\",\"accessToken\":\"refreshed\"}");
+        replyWithToken("/second/refresh", "refreshed");
         user.logIn();
         assertEquals("refreshed", user.getAuthenticatedToken());
+    }
+
+    @Test
+    public void rejectsTokensFromAnotherServiceWithoutChangingLoginState() throws Exception {
+        String otherToken = createService().getClientToken();
+        assertNotEquals(service.getClientToken(), otherToken);
+        String mismatch = "{\"clientToken\":\"" + otherToken + "\",\"accessToken\":\"other\"}";
+        reply("/first/authenticate", 200, mismatch);
+        user.setUsername("example");
+        user.setPassword("example");
+        assertThrows(AuthenticationException.class, user::logIn);
+        assertFalse(user.isLoggedIn());
+        assertNull(user.getAuthenticatedToken());
+
+        server.removeContext("/first/authenticate");
+        replyWithToken("/first/authenticate", "initial");
+        user.logIn();
+        reply("/first/validate", 403, DENIED);
+        reply("/second/validate", 403, DENIED);
+        reply("/third/validate", 403, DENIED);
+        reply("/first/refresh", 200, mismatch);
+        assertThrows(AuthenticationException.class, user::logIn);
+        assertEquals("initial", user.getAuthenticatedToken());
     }
 
     @Test

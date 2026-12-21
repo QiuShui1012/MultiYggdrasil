@@ -23,9 +23,9 @@ import com.mojang.authlib.yggdrasil.response.MinecraftProfilePropertiesResponse;
 import com.mojang.authlib.yggdrasil.response.MinecraftTexturesPayload;
 import com.mojang.util.UUIDTypeAdapter;
 import org.apache.commons.lang3.StringUtils;
-import org.jetbrains.annotations.NotNull;
 import com.qiushui1012.mod.multiyggdrasil.util.RequestUtil;
 
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.net.InetAddress;
 import java.net.URL;
@@ -79,7 +79,7 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
         .expireAfterWrite(6, TimeUnit.HOURS)
         .build(new CacheLoader<>() {
             @Override
-            public @NotNull GameProfile load(final @NotNull GameProfile key) {
+            public @Nonnull GameProfile load(final @Nonnull GameProfile key) {
                 return fillGameProfile(key, false);
             }
         });

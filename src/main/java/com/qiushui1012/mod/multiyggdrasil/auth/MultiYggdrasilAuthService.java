@@ -19,6 +19,7 @@ import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 //#if AUTHLIB >= 20000 && AUTHLIB < 30000
 import com.mojang.authlib.yggdrasil.YggdrasilSocialInteractionsService;
@@ -55,10 +56,14 @@ public class MultiYggdrasilAuthService extends YggdrasilAuthenticationService {
     private final String clientToken;
 
     public MultiYggdrasilAuthService(final Proxy proxy) {
-        this(proxy, null, determineEnvironment());
+        this(proxy, determineEnvironment());
     }
 
-    MultiYggdrasilAuthService(
+    MultiYggdrasilAuthService(Proxy proxy, List<Environment> environments) {
+        this(proxy, UUID.randomUUID().toString(), environments);
+    }
+
+    private MultiYggdrasilAuthService(
         final Proxy proxy,
         final String clientToken,
         List<Environment> environments
