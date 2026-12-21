@@ -38,6 +38,7 @@ jobs:
       - &checkout
         uses: actions/checkout@v6
         with: { persist-credentials: false }
+      - uses: gradle/actions/wrapper-validation@v4
       - run: python3 -m unittest discover -s .github/release
       - id: plan
         env:
