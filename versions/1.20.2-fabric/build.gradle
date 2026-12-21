@@ -244,7 +244,12 @@ tasks.named('shadowJar', ShadowJar).configure { ShadowJar it ->
     exclude("com/qiushui1012/mod/multiyggdrasil/util/vap/Patterns.class")
     exclude("com/qiushui1012/mod/multiyggdrasil/util/vap/VAPPattern.class")
 
-    archiveClassifier = null
+    archiveClassifier.set("dev-shadow")
+    destinationDirectory.set(layout.buildDirectory.dir("devlibs"))
+}
+
+tasks.named("remapJar") {
+    inputFile.set(tasks.named("shadowJar").flatMap { it.archiveFile })
 }
 
 tasks.named("runClient").configure {
