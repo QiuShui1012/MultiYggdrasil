@@ -51,6 +51,14 @@ public class ConfigFileTest {
     }
 
     @Test
+    public void doesNotMaskAnUnreadableLegacyPathWithDefaults() throws IOException {
+        Path dir = folder.getRoot().toPath();
+        Path legacy = Files.createDirectory(dir.resolve(ConfigAgent.LEGACY_FILE_NAME));
+        assertEquals(legacy, ConfigAgent.prepareConfig(dir));
+        assertFalse(Files.exists(dir.resolve(ConfigAgent.FILE_NAME)));
+    }
+
+    @Test
     public void createsAUsableTemplateOnFirstStart() throws IOException {
         Path dir = folder.getRoot().toPath().resolve("config");
         Ini template = Ini.parse(ConfigAgent.prepareConfig(dir));

@@ -14,6 +14,7 @@ import com.qiushui1012.mod.multiyggdrasil.util.vap.VersionUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.PublicKey;
@@ -36,11 +37,14 @@ public class ConfigAgent {
 
     static Path prepareConfig(Path dir) {
         Path current = dir.resolve(FILE_NAME);
-        if (!Files.notExists(current)) {
+        if (!Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) {
             return current;
         }
         Path legacy = dir.resolve(LEGACY_FILE_NAME);
-        boolean migrate = Files.isRegularFile(legacy);
+        boolean migrate = !Files.notExists(legacy, LinkOption.NOFOLLOW_LINKS);
+        if (migrate && !Files.isRegularFile(legacy)) {
+            return legacy;
+        }
         try {
             Files.createDirectories(dir);
             // 避免写入中断留下不完整的新文件，导致下次启动忽略旧配置。
