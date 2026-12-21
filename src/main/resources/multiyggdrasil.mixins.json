@@ -8,6 +8,9 @@
     "ServerScoreboardSourceDisplayMixin",
     "PlayerListSourceDisplayMixin"
   ],
+  "client": [
+    "client.SkinTextureMixin"
+  ],
   "compatibilityLevel": "JAVA_${java_version}",
   "injectors": {
     "defaultRequire": 1

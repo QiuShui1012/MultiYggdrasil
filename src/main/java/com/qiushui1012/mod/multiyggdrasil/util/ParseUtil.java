@@ -132,7 +132,8 @@ public class ParseUtil {
         throw new IllegalStateException(lastFailure);
     }
 
-    static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
+    /** 客户端和服务端使用相同的公钥字段优先级，客户端仍只信任本地配置的元数据。 */
+    public static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
         String field = metadata.has("signaturePublickey") ? "signaturePublickey" : "signaturePublicKey";
         if (!metadata.has(field)) {
             return Optional.empty();
