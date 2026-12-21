@@ -1,20 +1,21 @@
 package com.qiushui1012.mod.multiyggdrasil.config;
 
+import com.mojang.logging.LogUtils;
 import com.qiushui1012.lib.qualia.ini.Ini;
 import com.qiushui1012.lib.qualia.ini.IniSection;
-import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
 import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.OfficialYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.YggdrasilSourceType;
-
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
 
-import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +29,7 @@ import net.fabricmc.loader.api.FabricLoader;
 //#endif
 
 public class ConfigAgent {
+    private static final Logger LOGGER = LogUtils.getLogger();
     public static final String FILE_NAME = "multiyggdrasil.ini";
     public static final String LEGACY_FILE_NAME = "multi-yggdrasil.ini";
 
@@ -41,58 +43,42 @@ public class ConfigAgent {
         //#endif
     }
 
-    public static Path newConfigPath() {
-        return configDir().resolve(FILE_NAME);
-    }
-
-    public static Path legacyConfigPath() {
-        return configDir().resolve(LEGACY_FILE_NAME);
-    }
-
-    /**
-     * Locates the configuration file to read. The current file name wins; the
-     * legacy name is only consulted when the current file is absent.
-     *
-     * @return the file that exists, or the current file path when neither exists
-     */
-    public static Path resolveConfigPath() {
-        Path current = newConfigPath();
-        if (Files.exists(current)) {
+    static Path prepareConfig(Path dir) {
+        Path current = dir.resolve(FILE_NAME);
+        if (!Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) {
             return current;
         }
-        Path legacy = legacyConfigPath();
-        if (Files.exists(legacy)) {
-            MultiYggdrasil.LOGGER.info("Reading legacy config {}. It will be replaced by {} on next save.", legacy, current);
+        Path legacy = dir.resolve(LEGACY_FILE_NAME);
+        boolean migrate = !Files.notExists(legacy, LinkOption.NOFOLLOW_LINKS);
+        if (migrate && !Files.isRegularFile(legacy)) {
             return legacy;
         }
-        return current;
-    }
-
-    public static void save(Path configPath, YggdrasilConfig config) {
-        tryMkConfigDirs();
-        try (BufferedWriter writer = Files.newBufferedWriter(configPath, StandardCharsets.UTF_8)) {
-            for (BaseYggdrasilSource source : config.sources()) {
-                String name = source.getName();
-                writer.write('[' + name + ']');
-                writer.newLine();
-
-                List<String> lines = source.serialize();
-                for (String line : lines) {
-                    writer.write(line);
-                    writer.newLine();
+        try {
+            Files.createDirectories(dir);
+            // 避免写入中断留下不完整的新文件，导致下次启动忽略旧配置。
+            Path temp = Files.createTempFile(dir, FILE_NAME, ".tmp");
+            try {
+                if (migrate) {
+                    Files.copy(legacy, temp, StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    List<String> lines = new ArrayList<>();
+                    for (BaseYggdrasilSource source : YggdrasilConfig.DEFAULT.sources()) {
+                        lines.add('[' + source.getName() + ']');
+                        lines.addAll(source.serialize());
+                    }
+                    Files.write(temp, lines, StandardCharsets.UTF_8);
                 }
+                Files.move(temp, current);
+            } finally {
+                Files.deleteIfExists(temp);
             }
-            MultiYggdrasil.LOGGER.info("Successfully saved config to {}", configPath);
         } catch (IOException e) {
-            MultiYggdrasil.LOGGER.warn("Cannot save config to {}.", configPath, e);
+            LOGGER.warn("Cannot initialize config {}.", current, e);
+            if (migrate && Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) {
+                return legacy;
+            }
         }
-    }
-
-    private static void tryMkConfigDirs() {
-        Path dir = configDir();
-        if (!Files.exists(dir) && !dir.toFile().mkdirs()) {
-            MultiYggdrasil.LOGGER.warn("Cannot mk config dirs. Path: {}", dir);
-        }
+        return current;
     }
 
     public static YggdrasilConfig parse(Path configPath) {
@@ -100,7 +86,7 @@ public class ConfigAgent {
         try {
             ini = Ini.parse(configPath);
         } catch (IOException | IllegalArgumentException e) {
-            MultiYggdrasil.LOGGER.warn("Cannot load config {}. Use default config.", configPath, e);
+            LOGGER.warn("Cannot load config {}. Use default config.", configPath, e);
             return YggdrasilConfig.DEFAULT;
         }
 
@@ -108,31 +94,31 @@ public class ConfigAgent {
         for (String name : ini.names()) {
             IniSection config = ini.section(name);
             if (name.contains(".")) {
-                MultiYggdrasil.LOGGER.warn("Yggdrasil source key should not contain a dot: {}", name);
+                LOGGER.warn("Yggdrasil source key should not contain a dot: {}", name);
             }
 
-            String typeRaw = config.getString("type", null);
+            @Nullable String typeRaw = config.getString("type", null);
             if (typeRaw == null) {
-                MultiYggdrasil.LOGGER.warn("The type of Yggdrasil source {} is not set. Skipped.", name);
+                LOGGER.warn("The type of Yggdrasil source {} is not set. Skipped.", name);
                 continue;
             }
             YggdrasilSourceType type;
             try {
                 type = YggdrasilSourceType.valueOf(typeRaw.toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                MultiYggdrasil.LOGGER.warn("The value of Yggdrasil source {}'s type is not valid. Skipped.", name, e);
+                LOGGER.warn("The value of Yggdrasil source {}'s type is not valid. Skipped.", name, e);
                 continue;
             }
 
             if (!config.has("ordinal")) {
-                MultiYggdrasil.LOGGER.warn("The ordinal of Yggdrasil source {} is not set. Skipped.", name);
+                LOGGER.warn("The ordinal of Yggdrasil source {} is not set. Skipped.", name);
                 continue;
             }
             int ordinal;
             try {
                 ordinal = config.getInt("ordinal", 0);
             } catch (IllegalArgumentException e) {
-                MultiYggdrasil.LOGGER.warn("The ordinal of Yggdrasil source {} is not a valid number. Skipped.", name, e);
+                LOGGER.warn("The ordinal of Yggdrasil source {} is not a valid number. Skipped.", name, e);
                 continue;
             }
 
@@ -151,9 +137,9 @@ public class ConfigAgent {
                     ));
                     break;
                 case BLESSING_SKIN:
-                    String apiRoot = config.getString("apiRoot", null);
+                    @Nullable String apiRoot = config.getString("apiRoot", null);
                     if (apiRoot == null) {
-                        MultiYggdrasil.LOGGER.warn("The apiRoot of BlessingSkin Yggdrasil source {} is not set. Skipped.", name);
+                        LOGGER.warn("The apiRoot of BlessingSkin Yggdrasil source {} is not set. Skipped.", name);
                         continue;
                     }
                     if (!apiRoot.endsWith("/")) {

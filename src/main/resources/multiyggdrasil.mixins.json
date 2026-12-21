@@ -2,7 +2,6 @@
   "required": true,
   "package": "com.qiushui1012.mod.multiyggdrasil.mixin",
   "server": [
-    "LogicalServerSaveMixin",
     "PhysicalServerStartMixin",
     "ServerPlayerTabSourceDisplayMixin",
     "ChatTypeSourceDisplayMixin",
