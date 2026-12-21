@@ -43,6 +43,14 @@ Minecraft 1.21.1 至 1.21.8 按小版本分别发布 NeoForge 模组包，请选
 
 登录来源标识参考 [Jvluoyeah/MultiYggdrasil](https://github.com/Jvluoyeah/MultiYggdrasil/tree/160d78f9553acad800441defbda10a29c358e7c0)。Fabric、Forge 和 NeoForge 1.20.3 至 1.21 移植了 [AnvilLib 配置模块](https://github.com/Anvil-Dev/AnvilLib/tree/releases/26.3/module.config) 所需的布尔配置功能。Copyright (c) 2024 Gugle，遵循 [MIT 许可证](LICENSE_AnvilLib)。
 
+### 客户端外置皮肤信任
+
+希望显示外置皮肤、披风或鞘翅的玩家需要在自己的客户端安装模组，在本地 `config/multiyggdrasil.ini` 中设置可信的 `BLESSING_SKIN` 来源并重启客户端。每个来源都需要 `type`、`ordinal` 和 HTTPS `apiRoot`。客户端优先读取此文件，其次读取旧文件 `config/multi-yggdrasil.ini`；两者都不存在时采用 LittleSkin 和 ElyBy。只配置 `OFFICIAL` 可关闭额外信任。
+
+首次验证外置纹理时，客户端在后台获取本地配置所列站点的 HTTPS 元数据，拒绝重定向。只有同一来源的公钥能验证原始纹理签名，且全部纹理地址都在该来源的 `skinDomains` 中时，客户端才将其视为可信。服务器不能指定客户端的信任列表；元数据失效、签名缺失或无效时，客户端保留原版处理方式。
+
+该功能参考 [Jvluoyeah 的客户端纹理验证逻辑](https://github.com/Jvluoyeah/MultiYggdrasil/blob/160d78f9553acad800441defbda10a29c358e7c0/src/main/java/com/qiushui1012/mod/multiyggdrasil/client/ClientTextureTrust.java)。
+
 ### 认证源
 
 ```ini
