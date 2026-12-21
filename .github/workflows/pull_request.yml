@@ -5,6 +5,9 @@ on:
       - 'dev/**'
     paths:
       - .github/workflows/**
+      - .github/actions/prepare-qualia/**
+      - .github/release/artifacts.py
+      - .github/release/common.py
       - src/**
       - versions/**
       - gradle/**
@@ -14,6 +17,7 @@ on:
       - settings.json
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
