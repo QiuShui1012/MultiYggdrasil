@@ -11,7 +11,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 ANCHOR = "6.x"
-BRANCHES = {line: "dev/authlib-" + line for line in ("1.x", "2.x-4.x", "5.x", ANCHOR, "7.x-9.x")}
+BRANCHES = {line: "dev/authlib-" + line for line in ("1.x", "2.x-4.x", "5.x", ANCHOR, "7.x-9.x", "10.x")}
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:\+(?:alpha|beta|pre-release|rc|build|hotfix)\.{NUMBER})?"
 VERSION_LINE = re.compile(rb"(?m)^(mod\.version[ \t]*=[ \t]*)([^\s#]+)([ \t]*)(?=\r?$)")
