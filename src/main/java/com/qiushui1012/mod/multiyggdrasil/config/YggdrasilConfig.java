@@ -8,7 +8,6 @@ import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.OfficialYggdrasilSource;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -33,16 +32,9 @@ public class YggdrasilConfig {
         this.sources = sources;
     }
 
-    public void save() {
-        ConfigAgent.save(ConfigAgent.newConfigPath(), this);
-    }
-
     public static YggdrasilConfig load() {
-        Path path = ConfigAgent.resolveConfigPath();
-        if (!Files.exists(path)) {
-            MultiYggdrasil.LOGGER.info("Config {} does not exist. Writing default config.", path);
-            ConfigAgent.save(path, DEFAULT);
-        }
+        Path path = ConfigAgent.prepareConfig(ConfigAgent.configDir());
+        MultiYggdrasil.LOGGER.info("Loading config from {}", path.toAbsolutePath());
         return ConfigAgent.parse(path);
     }
 }
