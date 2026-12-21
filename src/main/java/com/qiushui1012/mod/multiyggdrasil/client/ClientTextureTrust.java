@@ -60,6 +60,10 @@ public final class ClientTextureTrust implements MinecraftSessionService {
                 }
             }
             throw e;
+        } catch (IllegalArgumentException | NullPointerException e) {
+            // Authlib 5 的原版回退会直接解码 Base64 并读取每个条目的 URL。
+            LOGGER.debug("Rejected malformed textures for {}", profile.getId(), e);
+            return Map.of();
         }
     }
 

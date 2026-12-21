@@ -5,6 +5,7 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.ProfileLookupCallback;
 import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
+import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.yggdrasil.ProfileResult;
 import com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService;
 import com.sun.net.httpserver.HttpServer;
@@ -17,7 +18,9 @@ import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -108,6 +111,16 @@ public class SessionLookupTest {
         assertNotNull(fetched);
         assertNull(AuthenticatedSource.name(fetched.profile()));
         assertEquals(profile.getProperties(), fetched.profile().getProperties());
+    }
+
+    @Test
+    public void rejectsMalformedTextureEntriesWithoutThrowing() {
+        String nullSkin = Base64.getEncoder().encodeToString("{\"textures\":{\"SKIN\":null}}".getBytes(StandardCharsets.UTF_8));
+        for (String value : List.of(nullSkin, "!")) {
+            GameProfile profile = new GameProfile(id, "example");
+            profile.getProperties().put("textures", new Property("textures", value));
+            assertEquals(Map.of(), sessions().getTextures(profile, false));
+        }
     }
 
     @Test

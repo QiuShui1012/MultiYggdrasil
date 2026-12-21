@@ -66,6 +66,21 @@ public class ClientTextureTrustTest {
     }
 
     @Test
+    public void rejectsMalformedVanillaFallbackWithoutConsultingSkinSites() {
+        var vanilla = new YggdrasilMinecraftSessionService(ServicesKeySet.EMPTY, Proxy.NO_PROXY, YggdrasilEnvironment.PROD.getEnvironment()) {
+        };
+        ClientTextureTrust trust = new ClientTextureTrust(vanilla, () -> {
+            throw new AssertionError("非安全回退不应扩大纹理信任范围");
+        });
+        String nullSkin = Base64.getEncoder().encodeToString("{\"textures\":{\"SKIN\":null}}".getBytes(StandardCharsets.UTF_8));
+        for (String encoded : List.of(nullSkin, "!")) {
+            GameProfile malformed = profile(new Property("textures", encoded));
+            assertEquals(Map.of(), trust.getTextures(malformed, false));
+            assertThrows(InsecurePublicKeyException.MissingException.class, () -> trust.getTextures(malformed, true));
+        }
+    }
+
+    @Test
     public void preservesVanillaResultsAndDoesNotUpgradeInsecureRequests() {
         Map<Type, MinecraftProfileTexture> expected = Map.of(Type.SKIN, new MinecraftProfileTexture(SKIN, Map.of()));
         var vanilla = new YggdrasilMinecraftSessionService(ServicesKeySet.EMPTY, Proxy.NO_PROXY, YggdrasilEnvironment.PROD.getEnvironment()) {

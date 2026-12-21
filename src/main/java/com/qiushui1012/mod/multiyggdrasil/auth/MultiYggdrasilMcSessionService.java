@@ -172,8 +172,8 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
         try {
             final String json = new String(Base64.getDecoder().decode(texture), StandardCharsets.UTF_8);
             result = gson.fromJson(json, MinecraftTexturesPayload.class);
-        } catch (final JsonParseException e) {
-            LOGGER.error("Could not decode textures payload", e);
+        } catch (JsonParseException | IllegalArgumentException e) {
+            LOGGER.warn("Could not decode textures for {}", profile.getId(), e);
             return new HashMap<>();
         }
 
@@ -181,6 +181,11 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
             return new HashMap<>();
         }
 
+        for (final Map.Entry<MinecraftProfileTexture.Type, MinecraftProfileTexture> entry : result.textures().entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().getUrl() == null) {
+                return new HashMap<>();
+            }
+        }
         return result.textures();
     }
 
