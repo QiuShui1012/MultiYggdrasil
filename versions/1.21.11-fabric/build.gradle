@@ -9,6 +9,9 @@ final int mcVersion = project.mcVersion
 final boolean unobfuscated = mcVersion >= 26_00_00
 final int authlibVersion = Integer.parseInt(project.property("dependencies.authlib_version") as String)
 final String modPlatform = project.modPlatform
+final String anvilConfigTarget = mcVersion == 26_01_02 ? '26.1' : project.property('dependencies.minecraft_version')
+final String anvilConfigArtifact = "anvillib-config-neoforge-${anvilConfigTarget}"
+final String anvilConfigVersion = project.findProperty('dependencies.anvil_config_version') ?: '2.0.0'
 
 apply plugin: unobfuscated ? "dev.architectury.loom-no-remap" : "dev.architectury.loom-remap"
 loom.silentMojangMappingsLicense()
@@ -66,10 +69,25 @@ repositories {
     }
 
     mavenCentral()
+    if (modPlatform == 'neoforge') {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = 'AnvilLibCentral'
+                    url = 'https://repo.maven.apache.org/maven2/'
+                }
+            }
+            filter { includeGroup 'dev.anvilcraft.lib' }
+        }
+    }
 }
 
 configurations {
     shadowing
+    if (modPlatform == 'neoforge') {
+        anvilConfig
+        implementation.extendsFrom(anvilConfig)
+    }
 }
 
 dependencies {
@@ -97,6 +115,7 @@ dependencies {
             break
         case "neoforge":
             neoForge("net.neoforged:neoforge:${project.property("dependencies.neoforge_version")}")
+            anvilConfig "dev.anvilcraft.lib:${anvilConfigArtifact}:${anvilConfigVersion}"
             break
     }
 }
@@ -175,7 +194,11 @@ java {
 }
 
 processResources {
-    inputs.property("minecraft_dependency", project.property("dependencies.minecraft_dependency"))
+    String minecraftDependency = project.property("dependencies.minecraft_dependency")
+    if (modPlatform == 'neoforge') {
+        minecraftDependency = minecraftDependency.replaceFirst(/^>=(\S+) <(\S+)$/, '[$1,$2)')
+    }
+    inputs.property("minecraft_dependency", minecraftDependency)
     inputs.property("mod_alias", project.parent.property("mod.id"))
     inputs.property("mod_description", project.parent.property("mod.description"))
     inputs.property("mod_homepage", project.parent.property("mod.homepage"))
@@ -185,18 +208,23 @@ processResources {
     inputs.property("mod_sources", project.parent.property("mod.sources"))
     inputs.property("mod_version", project.getModVersion(this.project.parent))
     inputs.property("java_version", java.sourceCompatibility.getMajorVersion())
+    inputs.property("anvil_config_artifact", anvilConfigArtifact)
+    inputs.property("anvil_config_version", anvilConfigVersion)
 
     [
             "fabric.mod.json"            : ["fabric"],
             "pack.mcmeta"                : ["forge"],
             "META-INF"                   : ["forge", "neoforge"],
             "META-INF/mods.toml"         : ["forge", mcVersion < 12005 ? "neoforge" : "none"],
-            "META-INF/neoforge.mods.toml": [mcVersion > 12004 ? "neoforge" : "none"],
+            "META-INF/neoforge.mods.toml" : [mcVersion > 12004 ? "neoforge" : "none"],
+            "META-INF/jarjar/metadata.json": ["neoforge"],
             "multiyggdrasil.mixins.json" : ["fabric", "forge", "neoforge"]
     ].forEach { file, platforms ->
         if (platforms.contains(modPlatform)) {
             filesMatching(file) {
                 expand([
+                        "anvil_config_artifact": anvilConfigArtifact,
+                        "anvil_config_version" : anvilConfigVersion,
                         "minecraft_dependency": inputs.properties.get("minecraft_dependency"),
                         "mod_alias"           : inputs.properties.get("mod_alias"),
                         "mod_description"     : inputs.properties.get("mod_description"),
@@ -225,13 +253,20 @@ processResources {
 tasks.named('sourcesJar').configure {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     from delombok.outputs.files
+    from rootProject.file('LICENSE_AnvilLib')
     dependsOn delombok
 }
 
 tasks.named('shadowJar', ShadowJar).configure { ShadowJar it ->
     configurations = [project.configurations.shadowing]
+    if (modPlatform == 'neoforge') {
+        from(project.configurations.anvilConfig) {
+            into 'META-INF/jarjar'
+        }
+    }
 
     from(rootProject.file("LICENSE"))
+    from(rootProject.file("LICENSE_AnvilLib"))
     from(rootProject.file("LICENSE_authlib-injector"))
     from(rootProject.file("README.md"))
     from(rootProject.file("README.en.md"))

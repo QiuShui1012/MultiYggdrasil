@@ -23,11 +23,15 @@ preprocess {
     mc12111_forge.link(mc260102_forge, null)
     mc260102_forge.link(mc260200_forge, null)
 
+    var mc12109_neoforge = createNode("1.21.9-neoforge", 1_21_09, 'mojang')
+    var mc12110_neoforge = createNode("1.21.10-neoforge", 1_21_10, 'mojang')
     var mc12111_neoforge = createNode("1.21.11-neoforge", 1_21_11, 'mojang')
     var mc260102_neoforge = createNode("26.1.2-neoforge", 26_01_02, null)
     var mc260200_neoforge = createNode("26.2-neoforge", 26_02_00, null)
 
     mc12111_forge.link(mc12111_neoforge, null)
+    mc12111_neoforge.link(mc12110_neoforge, null)
+    mc12110_neoforge.link(mc12109_neoforge, null)
     mc12111_neoforge.link(mc260102_neoforge, null)
     mc260102_neoforge.link(mc260200_neoforge, null)
 

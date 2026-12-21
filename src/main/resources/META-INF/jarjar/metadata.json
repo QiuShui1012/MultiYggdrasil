@@ -1,0 +1,16 @@
+{
+  "jars": [
+    {
+      "identifier": {
+        "group": "dev.anvilcraft.lib",
+        "artifact": "${anvil_config_artifact}"
+      },
+      "version": {
+        "range": "[${anvil_config_version},3.0.0)",
+        "artifactVersion": "${anvil_config_version}"
+      },
+      "path": "META-INF/jarjar/${anvil_config_artifact}-${anvil_config_version}.jar",
+      "isObfuscated": false
+    }
+  ]
+}

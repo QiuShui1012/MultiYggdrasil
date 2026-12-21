@@ -44,7 +44,6 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -58,7 +57,10 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
 
     private final List<String> baseUrls = new ArrayList<>();
     private final List<URL> joinUrls = new ArrayList<>();
-    private final List<URL> checkUrls = new ArrayList<>();
+    private final List<SessionCheck> checks = new ArrayList<>();
+
+    private record SessionCheck(URL url, String source) {
+    }
 
     private final MinecraftClient client;
     private final ServicesKeySet servicesKeySet;
@@ -82,7 +84,7 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
             baseUrls.add(baseUrl);
 
             joinUrls.add(HttpAuthenticationService.constantURL(baseUrl + "join"));
-            checkUrls.add(HttpAuthenticationService.constantURL(baseUrl + "hasJoined"));
+            checks.add(new SessionCheck(HttpAuthenticationService.constantURL(baseUrl + "hasJoined"), env.name()));
         }
     }
 
@@ -126,12 +128,15 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
 
         final String query = HttpAuthenticationService.buildQuery(arguments);
         @Nullable AuthenticationUnavailableException unavailable = null;
-        for (URL checkUrl : checkUrls) {
+        for (SessionCheck check : checks) {
+            URL checkUrl = check.url();
             try {
                 URL url = HttpAuthenticationService.concatenateURL(checkUrl, query);
                 HasJoinedMinecraftServerResponse response = client.get(url, HasJoinedMinecraftServerResponse.class);
                 if (response != null && response.id() != null) {
-                    return profileResult(response.id(), profileName, response.properties(), response.profileActions());
+                    ProfileResult result = profileResult(response.id(), profileName, response.properties(), response.profileActions());
+                    AuthenticatedSource.record(result.profile(), check.source());
+                    return result;
                 }
             } catch (MinecraftClientException e) {
                 if (e.toAuthenticationException() instanceof AuthenticationUnavailableException failure) {
@@ -239,7 +244,7 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
     }
 
     private static ProfileResult profileResult(UUID id, String name, @Nullable PropertyMap properties, Set<ProfileAction> actions) {
-        GameProfile profile = new GameProfile(id, name, Objects.requireNonNullElse(properties, PropertyMap.EMPTY));
+        GameProfile profile = new GameProfile(id, name, AuthenticatedSource.sanitize(properties));
         Set<ProfileActionType> types = actions.stream().map(ProfileAction::type).collect(Collectors.toSet());
         return new ProfileResult(profile, types);
     }
