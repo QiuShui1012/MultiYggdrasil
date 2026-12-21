@@ -68,7 +68,7 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
 
     private final List<String> baseUrls = new ArrayList<>();
     private final List<URL> joinUrls = new ArrayList<>();
-    private final List<URL> checkUrls = new ArrayList<>();
+    private final List<String> sourceNames = new ArrayList<>();
 
     //#if AUTHLIB < 31100
     private final PublicKey publicKey;
@@ -92,7 +92,7 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
             baseUrls.add(baseUrl);
 
             joinUrls.add(HttpAuthenticationService.constantURL(baseUrl + "join"));
-            checkUrls.add(HttpAuthenticationService.constantURL(baseUrl + "hasJoined"));
+            sourceNames.add(env.getName());
         }
 
         //#if AUTHLIB < 31100
@@ -136,28 +136,32 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
             arguments.put("ip", address.getHostAddress());
         }
 
-        try {
-            String query = HttpAuthenticationService.buildQuery(arguments);
-            HasJoinedMinecraftServerResponse response = RequestUtil.makeRequest(
-                getAuthenticationService().getProxy(),
-                Lists.transform(checkUrls, url -> HttpAuthenticationService.concatenateURL(url, query)),
-                null,
-                HasJoinedMinecraftServerResponse.class,
-                value -> value != null && value.getId() != null
-            );
-            if (response == null) {
-                return null;
+        String query = HttpAuthenticationService.buildQuery(arguments);
+        @Nullable AuthenticationUnavailableException unavailable = null;
+        for (int i = 0; i < baseUrls.size(); i++) {
+            URL check = HttpAuthenticationService.constantURL(baseUrls.get(i) + "hasJoined");
+            try {
+                HasJoinedMinecraftServerResponse response = RequestUtil.makeRequest(
+                    getAuthenticationService().getProxy(), HttpAuthenticationService.concatenateURL(check, query),
+                    null, HasJoinedMinecraftServerResponse.class
+                );
+                if (response == null || response.getId() == null) {
+                    continue;
+                }
+                GameProfile result = new GameProfile(response.getId(), user.getName());
+                AuthenticatedSource.copyProperties(result, response.getProperties());
+                AuthenticatedSource.record(result, sourceNames.get(i));
+                return result;
+            } catch (AuthenticationUnavailableException e) {
+                unavailable = e;
+            } catch (AuthenticationException e) {
+                LOGGER.debug("Session check rejected by {}", sourceNames.get(i), e);
             }
-            final GameProfile result = new GameProfile(response.getId(), user.getName());
-            if (response.getProperties() != null) {
-                result.getProperties().putAll(response.getProperties());
-            }
-            return result;
-        } catch (final AuthenticationUnavailableException e) {
-            throw e;
-        } catch (final AuthenticationException ignored) {
-            return null;
         }
+        if (unavailable != null) {
+            throw unavailable;
+        }
+        return null;
     }
 
     @Override
@@ -249,10 +253,8 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
                 return profile;
             }
             final GameProfile result = new GameProfile(response.getId(), response.getName());
-            if (response.getProperties() != null) {
-                result.getProperties().putAll(response.getProperties());
-                profile.getProperties().putAll(response.getProperties());
-            }
+            AuthenticatedSource.copyProperties(result, response.getProperties());
+            AuthenticatedSource.copyProperties(profile, response.getProperties());
             LOGGER.debug("Successfully fetched profile properties for {}", profile);
             return result;
         } catch (final AuthenticationException e) {
