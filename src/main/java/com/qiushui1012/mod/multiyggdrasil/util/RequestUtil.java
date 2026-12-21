@@ -22,6 +22,7 @@ import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Validate;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -32,6 +33,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 //#if MC < 11800
 import org.apache.logging.log4j.LogManager;
@@ -54,105 +56,90 @@ public class RequestUtil {
         gson = builder.create();
     }
 
-    public static <T extends Response> T makeRequest(final Proxy proxy, final List<URL> urls, final Object input, final Class<T> classOfT) throws AuthenticationException {
-        AuthenticationException lastException = null;
+    public static void submit(Proxy proxy, List<URL> urls, Object input) throws AuthenticationException {
+        // join 和 validate 用 HTTP 204 表示成功，继续请求会把令牌发给无关来源。
+        makeRequest(proxy, urls, input, Response.class, ignored -> true);
+    }
 
+    /**
+     * 各接口对空响应的约定不同，accepted 也会收到 null。全部来源未命中时保留服务不可用异常，
+     * 以便调用方区分服务故障与无效会话。
+     */
+    @Nullable
+    public static <T extends Response> T makeRequest(
+        Proxy proxy, List<URL> urls, @Nullable Object input, Class<T> classOfT, Predicate<T> accepted
+    ) throws AuthenticationException {
+        if (urls.isEmpty()) {
+            throw new AuthenticationException("No authentication sources configured");
+        }
+        AuthenticationException failure = null;
         for (URL url : urls) {
             try {
                 T result = makeRequest(proxy, url, input, classOfT);
-                if (result == null) continue;
-                return result;
+                if (accepted.test(result)) {
+                    return result;
+                }
             } catch (AuthenticationException e) {
-                lastException = e;
+                if (!(failure instanceof AuthenticationUnavailableException)) {
+                    failure = e;
+                }
             }
         }
-
-        if (lastException != null) {
-            throw lastException;
+        if (failure != null) {
+            throw failure;
         }
-
         return null;
     }
 
-    public static <T extends Response> T makeRequest(final Proxy proxy, final URL url, final Object input, final Class<T> classOfT) throws AuthenticationException {
+    @Nullable
+    public static <T extends Response> T makeRequest(Proxy proxy, URL url, @Nullable Object input, Class<T> classOfT) throws AuthenticationException {
         try {
-            final String jsonResult = input == null ? performGetRequest(proxy, url) : performPostRequest(proxy, url, gson.toJson(input), "application/json");
-            final T result = gson.fromJson(jsonResult, classOfT);
-
-            if (result == null) {
-                return null;
-            }
-
-            if (StringUtils.isNotBlank(result.getError())) {
-                if ("UserMigratedException".equals(result.getCause())) {
-                    throw new UserMigratedException(result.getErrorMessage());
-                } else if ("ForbiddenOperationException".equals(result.getError())) {
-                    throw new InvalidCredentialsException(result.getErrorMessage());
-                } else {
-                    throw new AuthenticationException(result.getErrorMessage());
+            HttpURLConnection connection = createUrlConnection(proxy, url);
+            if (input != null) {
+                byte[] post = gson.toJson(input).getBytes(StandardCharsets.UTF_8);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                connection.setDoOutput(true);
+                try (OutputStream stream = connection.getOutputStream()) {
+                    stream.write(post);
                 }
             }
-
+            T result = gson.fromJson(readResponse(connection), classOfT);
+            checkError(result);
             return result;
-        } catch (final IOException | IllegalStateException | JsonParseException e) {
+        } catch (final IOException | IllegalStateException | IllegalArgumentException | JsonParseException e) {
             throw new AuthenticationUnavailableException("Cannot contact authentication server", e);
         }
     }
 
-    public static String performPostRequest(final Proxy proxy, final URL url, final String post, final String contentType) throws IOException {
-        Validate.notNull(url);
-        Validate.notNull(post);
-        Validate.notNull(contentType);
-        final HttpURLConnection connection = createUrlConnection(proxy, url);
-        final byte[] postAsBytes = post.getBytes(StandardCharsets.UTF_8);
-
-        connection.setRequestProperty("Content-Type", contentType + "; charset=utf-8");
-        connection.setRequestProperty("Content-Length", "" + postAsBytes.length);
-        connection.setDoOutput(true);
-
-        LOGGER.debug("Writing POST data to {}: {}", url, post);
-
-        OutputStream outputStream = null;
-        try {
-            outputStream = connection.getOutputStream();
-            IOUtils.write(postAsBytes, outputStream);
-        } finally {
-            IOUtils.closeQuietly(outputStream);
+    private static void checkError(@Nullable Response result) throws AuthenticationException {
+        if (result == null || StringUtils.isBlank(result.getError())) {
+            return;
         }
-
-        return sendRequest(url, connection);
+        if ("UserMigratedException".equals(result.getCause())) {
+            throw new UserMigratedException(result.getErrorMessage());
+        } else if ("ForbiddenOperationException".equals(result.getError())) {
+            throw new InvalidCredentialsException(result.getErrorMessage());
+        } else {
+            throw new AuthenticationException(result.getErrorMessage());
+        }
     }
 
-    public static String performGetRequest(final Proxy proxy, final URL url) throws IOException {
-        Validate.notNull(url);
-        final HttpURLConnection connection = createUrlConnection(proxy, url);
-
-        return sendRequest(url, connection);
-    }
-
-    private static String sendRequest(URL url, HttpURLConnection connection) throws IOException {
-        LOGGER.debug("Reading data from {}", url);
-
-        try (InputStream inputStream = connection.getInputStream()) {
-            return readResponse(connection, inputStream);
-        } catch (final IOException e) {
-            InputStream errorStream = connection.getErrorStream();
-
-            if (errorStream != null) {
-                LOGGER.debug("Reading error page from {}", url);
-                return readResponse(connection, errorStream);
-            } else {
-                LOGGER.debug("Request failed", e);
-                throw e;
+    private static String readResponse(HttpURLConnection connection) throws IOException, AuthenticationException {
+        int status = connection.getResponseCode();
+        if (status >= 200 && status < 300) {
+            try (InputStream stream = connection.getInputStream()) {
+                return IOUtils.toString(stream, StandardCharsets.UTF_8);
             }
         }
-    }
-
-    private static String readResponse(HttpURLConnection connection, InputStream errorStream) throws IOException {
-        final String result = IOUtils.toString(errorStream, StandardCharsets.UTF_8);
-        LOGGER.debug("Successful read, server response was {}", connection.getResponseCode());
-        LOGGER.debug("Response: {}", result);
-        return result;
+        try (InputStream stream = connection.getErrorStream()) {
+            if (status >= 400 && status < 500) {
+                if (stream != null) {
+                    checkError(gson.fromJson(IOUtils.toString(stream, StandardCharsets.UTF_8), Response.class));
+                }
+                throw new AuthenticationException("Authentication request rejected: HTTP " + status);
+            }
+            throw new IOException("Unexpected HTTP status " + status);
+        }
     }
 
     public static HttpURLConnection createUrlConnection(final Proxy proxy, final URL url) throws IOException {
@@ -168,9 +155,9 @@ public class RequestUtil {
     private static class GameProfileSerializer implements JsonSerializer<GameProfile>, JsonDeserializer<GameProfile> {
         @Override
         public GameProfile deserialize(final JsonElement json, final Type typeOfT, final JsonDeserializationContext context) throws JsonParseException {
-            final JsonObject object = (JsonObject) json;
-            final UUID id = object.has("id") ? context.deserialize(object.get("id"), UUID.class) : null;
-            final String name = object.has("name") ? object.getAsJsonPrimitive("name").getAsString() : null;
+            final JsonObject object = json.getAsJsonObject();
+            final UUID id = context.deserialize(object.get("id"), UUID.class);
+            final String name = context.deserialize(object.get("name"), String.class);
             return new GameProfile(id, name);
         }
 

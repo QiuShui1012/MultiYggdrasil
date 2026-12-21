@@ -21,11 +21,12 @@ import com.mojang.authlib.yggdrasil.request.JoinMinecraftServerRequest;
 import com.mojang.authlib.yggdrasil.response.HasJoinedMinecraftServerResponse;
 import com.mojang.authlib.yggdrasil.response.MinecraftProfilePropertiesResponse;
 import com.mojang.authlib.yggdrasil.response.MinecraftTexturesPayload;
-import com.mojang.authlib.yggdrasil.response.Response;
 import com.mojang.util.UUIDTypeAdapter;
+import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import com.qiushui1012.mod.multiyggdrasil.util.RequestUtil;
 
+import javax.annotation.Nullable;
 import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -116,14 +117,15 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
         request.selectedProfile = profile.getId();
         request.serverId = serverId;
 
-        RequestUtil.makeRequest(getAuthenticationService().getProxy(), joinUrls, request, Response.class);
+        RequestUtil.submit(getAuthenticationService().getProxy(), joinUrls, request);
     }
 
     @Override
+    @Nullable
     public GameProfile hasJoinedServer(
         final GameProfile user,
         final String serverId,
-        final InetAddress address
+        @Nullable final InetAddress address
     ) throws AuthenticationUnavailableException {
         final Map<String, Object> arguments = new HashMap<>();
 
@@ -135,28 +137,22 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
         }
 
         try {
-            HasJoinedMinecraftServerResponse response;
-            response = RequestUtil.makeRequest(
+            String query = HttpAuthenticationService.buildQuery(arguments);
+            HasJoinedMinecraftServerResponse response = RequestUtil.makeRequest(
                 getAuthenticationService().getProxy(),
-                Lists.transform(
-                    checkUrls,
-                    url -> HttpAuthenticationService.concatenateURL(url, HttpAuthenticationService.buildQuery(arguments))
-                ),
+                Lists.transform(checkUrls, url -> HttpAuthenticationService.concatenateURL(url, query)),
                 null,
-                HasJoinedMinecraftServerResponse.class
+                HasJoinedMinecraftServerResponse.class,
+                value -> value != null && value.getId() != null
             );
-
-            if (response != null && response.getId() != null) {
-                final GameProfile result = new GameProfile(response.getId(), user.getName());
-
-                if (response.getProperties() != null) {
-                    result.getProperties().putAll(response.getProperties());
-                }
-
-                return result;
-            } else {
+            if (response == null) {
                 return null;
             }
+            final GameProfile result = new GameProfile(response.getId(), user.getName());
+            if (response.getProperties() != null) {
+                result.getProperties().putAll(response.getProperties());
+            }
+            return result;
         } catch (final AuthenticationUnavailableException e) {
             throw e;
         } catch (final AuthenticationException ignored) {
@@ -240,23 +236,25 @@ public class MultiYggdrasilMcSessionService extends HttpMinecraftSessionService 
 
     protected GameProfile fillGameProfile(final GameProfile profile, final boolean requireSecure) {
         try {
+            String path = "profile/" + UUIDTypeAdapter.fromUUID(profile.getId()) + "?unsigned=" + !requireSecure;
             final MinecraftProfilePropertiesResponse response = RequestUtil.makeRequest(
                 getAuthenticationService().getProxy(),
-                Lists.transform(baseUrls, base -> HttpAuthenticationService.concatenateURL(HttpAuthenticationService.constantURL(base), "profile/" + UUIDTypeAdapter.fromUUID(profile.getId()) + "?unsigned=" + !requireSecure)),
+                Lists.transform(baseUrls, base -> HttpAuthenticationService.constantURL(base + path)),
                 null,
-                MinecraftProfilePropertiesResponse.class
+                MinecraftProfilePropertiesResponse.class,
+                value -> value != null && profile.getId().equals(value.getId()) && StringUtils.isNotBlank(value.getName())
             );
-
             if (response == null) {
                 LOGGER.debug("Couldn't fetch profile properties for {} as the profile does not exist", profile);
                 return profile;
-            } else {
-                final GameProfile result = new GameProfile(response.getId(), response.getName());
+            }
+            final GameProfile result = new GameProfile(response.getId(), response.getName());
+            if (response.getProperties() != null) {
                 result.getProperties().putAll(response.getProperties());
                 profile.getProperties().putAll(response.getProperties());
-                LOGGER.debug("Successfully fetched profile properties for {}", profile);
-                return result;
             }
+            LOGGER.debug("Successfully fetched profile properties for {}", profile);
+            return result;
         } catch (final AuthenticationException e) {
             LOGGER.warn("Couldn't look up profile properties for {}", profile, e);
             return profile;

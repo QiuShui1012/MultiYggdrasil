@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.annotation.Nullable;
@@ -59,7 +60,7 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
 
         for (final String name : names) {
             if (!Strings.isNullOrEmpty(name)) {
-                criteria.add(name.toLowerCase());
+                criteria.add(name.toLowerCase(Locale.ROOT));
             }
         }
 
@@ -106,20 +107,21 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
                 try {
                     final ProfileSearchResultsResponse response = RequestUtil.makeRequest(
                         proxy,
-                        HttpAuthenticationService.constantURL(searchPageUrl + agent.getName().toLowerCase()),
+                        HttpAuthenticationService.constantURL(searchPageUrl + agent.getName().toLowerCase(Locale.ROOT)),
                         request,
                         ProfileSearchResultsResponse.class
                     );
-                    failCount = 0;
-
-                    LOGGER.debug(
-                        "Page {} returned {} results, parsing",
-                        0,
-                        response.getProfiles().length
-                    );
-
+                    if (response == null || response.getProfiles() == null) {
+                        continue;
+                    }
                     for (GameProfile profile : response.getProfiles()) {
-                        results.put(profile.getName().toLowerCase(), profile);
+                        if (profile == null || profile.getId() == null || Strings.isNullOrEmpty(profile.getName())) {
+                            continue;
+                        }
+                        String name = profile.getName().toLowerCase(Locale.ROOT);
+                        if (request.contains(name)) {
+                            results.put(name, profile);
+                        }
                     }
 
                     try {
