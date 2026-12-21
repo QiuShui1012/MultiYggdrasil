@@ -34,7 +34,6 @@ import com.mojang.authlib.yggdrasil.response.ProfileAction;
 import com.mojang.logging.LogUtils;
 import com.mojang.util.UUIDTypeAdapter;
 import com.mojang.util.UndashedUuid;
-import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 
 import java.net.InetAddress;
@@ -50,6 +49,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
@@ -67,7 +67,7 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
         .expireAfterWrite(6, TimeUnit.HOURS)
         .build(new CacheLoader<>() {
             @Override
-            public @NotNull Optional<ProfileResult> load(final @NotNull UUID key) {
+            public @Nonnull Optional<ProfileResult> load(final @Nonnull UUID key) {
                 return Optional.ofNullable(fetchProfileUncached(key, false));
             }
         });
