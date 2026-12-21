@@ -53,10 +53,11 @@ def modules(sha, catalog):
         games = game_versions(props["dependencies.minecraft_dependency"], catalog)
         java = props["action.java_version"]
         loader_version = props["action.loader_version"]
+        loader_number = loader_version.removesuffix("-beta") if loader == "neoforge" else loader_version
         extra = props.get("action.extra_mods", "")
         require(game in games and props["action.minecraft_version"] == props["dependencies.minecraft_version"] == game
                 and loader == props["action.mod_loader"] and re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", java)
-                and re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", loader_version)
+                and re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", loader_number)
                 and re.fullmatch(r"(?:[a-z0-9_-]+:[0-9]+(?:\.[0-9]+)+)?", extra), f"模块配置不一致：{name}")
         result[name] = dict(game=game, games=games, loader=loader, loader_version=loader_version, java=java, extra=extra)
     return result
