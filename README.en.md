@@ -29,7 +29,7 @@ Same as other mods, there are only three steps:
 
 A template:
 ```ini
-# This config is located at config/multi-yggdrasil.ini
+# This config is located at config/multiyggdrasil.ini
 [SomeRandomMirror]                     # The name, can be set freely, has no impacts.
 type = OFFICIAL                        # The type, now has 2 types, "OFFICIAL" and "BLESSING_SKIN".
 authHost = https://a.random.mirror     # |- The specific value of "OFFICIAL" type.
