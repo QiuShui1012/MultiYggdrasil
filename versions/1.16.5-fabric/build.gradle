@@ -213,6 +213,7 @@ processResources {
     }
 
     from("${rootDir}/LICENSE")
+    from("${rootDir}/LICENSE_AnvilLib")
     from("${rootDir}/icon.png") {
         if (fabricLike) {
             into("assets/${project.parent.property("mod.id")}")
@@ -221,6 +222,7 @@ processResources {
 }
 
 tasks.named('sourcesJar').configure {
+    from(rootProject.file("LICENSE_AnvilLib"))
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     from delombok.outputs.files
     dependsOn delombok
