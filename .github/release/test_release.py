@@ -53,6 +53,18 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(branch, str(raised.exception))
         catalog.assert_not_called()
 
+    def test_missing_authlib_10_stops_before_build_and_cannot_resume_a_partial_plan(self):
+        refs = [{"ref": "refs/heads/" + branch, "object": {"sha": SHA}}
+                for line, branch in common.BRANCHES.items() if line != "10.x"]
+        with (patch.object(release, "artifact", return_value=False), patch.object(release, "github", return_value=refs),
+              patch.object(release, "game_catalog") as catalog, patch.object(release, "modules", return_value={}),
+              patch.object(release, "generate_notes", return_value=""), self.assertRaisesRegex(ValueError, r"dev/authlib-10\.x")):
+            release.prepare()
+        catalog.assert_not_called()
+        self.plan["targets"].pop("10.x")
+        with self.assertRaises(ValueError):
+            common.check_plan(self.plan)
+
     def test_pr_permission_error_identifies_repository_setting(self):
         denied = common.HTTPError("https://api.github.com", 403, "Forbidden", {}, None)
         with (patch.dict(os.environ, GH_TOKEN="example"), patch.object(common, "urlopen", side_effect=denied),
@@ -60,8 +72,10 @@ class ReleaseTests(unittest.TestCase):
             common.github("pulls", {"title": "example"})
 
     def test_prepare_reuses_the_original_commits_and_notes(self):
-        refs = [{"ref": "refs/heads/" + branch, "object": {"sha": SHA}} for branch in common.BRANCHES.values()]
-        refs.append({"ref": "refs/heads/dev/authlib-10.x", "object": {"sha": SHA}})
+        self.plan["targets"]["10.x"] = {"sha": "b" * 40, "modules": {}}
+        refs = [{"ref": "refs/heads/dev/authlib-" + line, "object": {"sha": target["sha"]}}
+                for line, target in self.plan["targets"].items()]
+        refs.append({"ref": "refs/heads/dev/authlib-7.x", "object": {"sha": "c" * 40}})
         with (patch.object(release, "artifact", side_effect=[False, True]), patch.object(release, "gh"),
               patch.object(release, "github", return_value=refs) as api, patch.object(release, "game_catalog"),
               patch.object(release, "modules", return_value={}), patch.object(release, "output") as output,
@@ -69,8 +83,11 @@ class ReleaseTests(unittest.TestCase):
             release.prepare()
             release.prepare()
             self.assertEqual(json.loads(Path("plan.json").read_bytes()), self.plan)
-            self.assertEqual(set(self.plan["targets"]), {"1.x", "2.x-4.x", "5.x", "6.x", "7.x-9.x"})
-            self.assertEqual(dict(c.args for c in output.call_args_list)["stable"], "true")
+            result = dict(c.args for c in output.call_args_list)
+            builds = json.loads(result["builds"])
+            self.assertCountEqual([item["line"] for item in builds], ["1.x", "2.x-4.x", "5.x", "6.x", "7.x-9.x", "10.x"])
+            self.assertIn({"line": "10.x", "sha": "b" * 40}, builds)
+            self.assertEqual(result["stable"], "true")
             api.assert_called_once()
             notes.assert_called_once_with(TAG, SHA)
 
@@ -99,6 +116,22 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(artifacts.game_versions(rule, catalog), expected)
         with self.assertRaises(ValueError):
             artifacts.game_versions("1.22.x", catalog)
+
+    def test_authlib_10_plans_all_loaders_with_their_java_and_game_ranges(self):
+        loaders = {"fabric": "0.20.1", "forge": "66.1.0", "neoforge": "26.3.0.100"}
+        files = {"settings.json": json.dumps({"versions": ["26.3-" + loader for loader in loaders]}).encode()}
+        for loader, version in loaders.items():
+            files[f"versions/26.3-{loader}/gradle.properties"] = (
+                f"dependencies.minecraft_dependency=>=26.3 <26.4\ndependencies.minecraft_version=26.3\n"
+                f"action.minecraft_version=26.3\naction.mod_loader={loader}\naction.loader_version={version}\n"
+                "action.java_version=25\n").encode()
+        with patch.object(artifacts, "contents", side_effect=lambda path, sha: files[path]):
+            modules = artifacts.modules(SHA, ["26.4", "26.3.1", "26.3", "26.2"])
+        for loader, version in loaders.items():
+            with self.subTest(loader=loader):
+                module = modules["26.3-" + loader]
+                self.assertEqual(module["games"], ["26.3", "26.3.1"])
+                self.assertEqual((module["loader"], module["loader_version"], module["java"]), (loader, version, "25"))
 
     def test_only_neoforge_accepts_beta_loader_versions(self):
         def module(loader, version):
@@ -306,6 +339,22 @@ class ReleaseTests(unittest.TestCase):
                 api.return_value = bad
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     mod_sites.run()
+
+    def test_authlib_10_bump_targets_its_own_locked_commit(self):
+        locked = "b" * 40
+        self.plan["targets"]["10.x"]["sha"] = locked
+        replies = [{"object": {"sha": locked}}, [], None, {"tree": {"sha": "tree"}},
+                   {"sha": "updated"}, {"sha": "bump"}, {}, {"html_url": "example"}]
+        with (patch.dict(os.environ, LINE="10.x"), patch.object(release, "read_plan", return_value=self.plan),
+              patch.object(release, "tag_record", return_value=True), patch.object(release, "require_published"),
+              patch.object(release, "contents", return_value=b"mod.version=1.2.0") as contents,
+              patch.object(release, "github", side_effect=replies) as api):
+            release.bump()
+        contents.assert_called_once_with("gradle.properties", locked)
+        writes = {call.args[0]: call.args[1] for call in api.call_args_list if len(call.args) == 2}
+        self.assertEqual(writes["git/commits"]["parents"], [locked])
+        self.assertEqual(writes["pulls"]["base"], "dev/authlib-10.x")
+        self.assertEqual(writes["pulls"]["head"], f"release-bump/{TAG}/authlib-10.x")
 
     def test_already_bumped_version_still_requires_related_history(self):
         with (patch.object(release, "read_plan", return_value=self.plan), patch.object(release, "require_published"),
