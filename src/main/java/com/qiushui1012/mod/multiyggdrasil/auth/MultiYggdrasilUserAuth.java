@@ -12,7 +12,6 @@ import com.mojang.authlib.yggdrasil.request.RefreshRequest;
 import com.mojang.authlib.yggdrasil.request.ValidateRequest;
 import com.mojang.authlib.yggdrasil.response.AuthenticationResponse;
 import com.mojang.authlib.yggdrasil.response.RefreshResponse;
-import com.mojang.authlib.yggdrasil.response.Response;
 import com.mojang.authlib.yggdrasil.response.User;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -103,11 +102,12 @@ public class MultiYggdrasilUserAuth extends YggdrasilUserAuthentication {
             this.getAuthenticationService().getProxy(),
             this.routesAuthenticate,
             request,
-            AuthenticationResponse.class
+            AuthenticationResponse.class,
+            value -> value != null && StringUtils.isNotBlank(value.getAccessToken())
+                && StringUtils.isNotBlank(value.getClientToken())
         );
-
-        if (!response.getClientToken().equals(this.clientToken)) {
-            throw new AuthenticationException("Server requested we change our client token. Don't know how to handle this!");
+        if (response == null || !response.getClientToken().equals(clientToken)) {
+            throw new AuthenticationException("Missing or invalid tokens in AuthenticationResponse");
         }
 
         if (response.getSelectedProfile() != null) {
@@ -158,16 +158,7 @@ public class MultiYggdrasilUserAuth extends YggdrasilUserAuthentication {
             this,
             getSelectedProfile()
         );
-        final RefreshResponse response = RequestUtil.makeRequest(
-            this.getAuthenticationService().getProxy(),
-            this.routesRefresh,
-            request,
-            RefreshResponse.class
-        );
-
-        if (!response.getClientToken().equals(this.clientToken)) {
-            throw new AuthenticationException("Server requested we change our client token. Don't know how to handle this!");
-        }
+        final RefreshResponse response = refresh(request);
 
         if (response.getSelectedProfile() != null) {
             setUserType(response.getSelectedProfile().isLegacy() ? UserType.LEGACY : UserType.MOJANG);
@@ -190,10 +181,25 @@ public class MultiYggdrasilUserAuth extends YggdrasilUserAuthentication {
         updateUserProperties(response.getUser());
     }
 
+    private RefreshResponse refresh(RefreshRequest request) throws AuthenticationException {
+        final RefreshResponse response = RequestUtil.makeRequest(
+            this.getAuthenticationService().getProxy(),
+            this.routesRefresh,
+            request,
+            RefreshResponse.class,
+            value -> value != null && StringUtils.isNotBlank(value.getAccessToken())
+                && StringUtils.isNotBlank(value.getClientToken())
+        );
+        if (response == null || !response.getClientToken().equals(clientToken)) {
+            throw new AuthenticationException("Missing or invalid tokens in RefreshResponse");
+        }
+        return response;
+    }
+
     protected boolean checkTokenValidity() {
         final ValidateRequest request = new ValidateRequest(this);
         try {
-            RequestUtil.makeRequest(this.getAuthenticationService().getProxy(), this.routesValidate, request, Response.class);
+            RequestUtil.submit(this.getAuthenticationService().getProxy(), this.routesValidate, request);
             return true;
         } catch (final AuthenticationException ignored) {
             return false;
@@ -240,16 +246,7 @@ public class MultiYggdrasilUserAuth extends YggdrasilUserAuthentication {
             this,
             profile
         );
-        final RefreshResponse response = RequestUtil.makeRequest(
-            this.getAuthenticationService().getProxy(),
-            this.routesRefresh,
-            request,
-            RefreshResponse.class
-        );
-
-        if (!response.getClientToken().equals(this.clientToken)) {
-            throw new AuthenticationException("Server requested we change our client token. Don't know how to handle this!");
-        }
+        final RefreshResponse response = refresh(request);
 
         isOnline = true;
         accessToken = response.getAccessToken();

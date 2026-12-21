@@ -5,17 +5,13 @@ import com.google.common.collect.Lists;
 import com.mojang.authlib.Agent;
 import com.mojang.authlib.GameProfileRepository;
 import com.mojang.authlib.UserAuthentication;
-import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.minecraft.MinecraftSessionService;
 import com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService;
-import com.mojang.authlib.yggdrasil.response.Response;
 import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
 import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
-import com.qiushui1012.mod.multiyggdrasil.util.RequestUtil;
 import com.qiushui1012.mod.multiyggdrasil.util.vap.VersionUtil;
 
 import java.net.Proxy;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -47,7 +43,7 @@ public class MultiYggdrasilAuthService extends YggdrasilAuthenticationService {
         );
     }
 
-    private MultiYggdrasilAuthService(
+    MultiYggdrasilAuthService(
         final Proxy proxy,
         final String clientToken,
         List<Environment> environments
@@ -83,10 +79,5 @@ public class MultiYggdrasilAuthService extends YggdrasilAuthenticationService {
     @Override
     public UserAuthentication createUserAuthentication(Agent agent) {
         return new MultiYggdrasilUserAuth(this, getClientToken(), agent, environments);
-    }
-
-    @Override
-    protected <T extends Response> T makeRequest(URL url, Object input, Class<T> classOfT) throws AuthenticationException {
-        return RequestUtil.makeRequest(this.getProxy(), url, input, classOfT);
     }
 }
