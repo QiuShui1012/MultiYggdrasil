@@ -1,4 +1,4 @@
-package com.qiushui1012.mod.multiyggdrasil.client;
+package com.qiushui1012.mod.multiyggdrasil.auth;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -32,8 +32,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** 每个客户端信任源的签名公钥和纹理域名必须来自同一份本地指定的 HTTPS 元数据。 */
-final class TextureAuthority {
+/** 客户端与服务端各自选择本地信任源，每个来源的公钥和纹理域名须来自同一份 HTTPS 元数据。 */
+public final class TextureAuthority {
     private static final Logger LOGGER = LoggerFactory.getLogger(TextureAuthority.class);
     private final PublicKey key;
     private final Set<String> domains;
@@ -47,11 +47,13 @@ final class TextureAuthority {
         private static final List<TextureAuthority> SOURCES = load(ConfigAgent.configDir());
     }
 
-    static List<TextureAuthority> configured() {
+    /** 客户端仅在原版纹理不可用时按本地配置加载信任源。 */
+    public static List<TextureAuthority> configuredForClient() {
         return Configured.SOURCES;
     }
 
-    static boolean isTrusted(List<TextureAuthority> sources, String value, String signature, Collection<String> urls) {
+    /** 必须由同一个来源验证签名并允许全部纹理地址。 */
+    public static boolean isTrusted(List<TextureAuthority> sources, String value, String signature, Collection<String> urls) {
         if (sources.isEmpty() || urls.isEmpty() || signature.isEmpty()) {
             return false;
         }
@@ -84,7 +86,7 @@ final class TextureAuthority {
         }
         URI uri = URI.create(url);
         if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-            || uri.getHost() == null || uri.getRawUserInfo() != null) {
+            || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getPort() == 0 || uri.getPort() > 65535) {
             return false;
         }
         String host = canonicalHost(uri.getHost());
@@ -163,7 +165,8 @@ final class TextureAuthority {
         return List.copyOf(sources);
     }
 
-    static TextureAuthority fromMetadata(JsonObject metadata) {
+    /** 缺失公钥或域名时拒绝整个来源，避免仅凭签名放行任意地址。 */
+    public static TextureAuthority fromMetadata(JsonObject metadata) {
         PublicKey key = ParseUtil.parseMetadataPublicKey(metadata)
             .orElseThrow(() -> new IllegalArgumentException("Missing texture public key"));
         if (!metadata.has("skinDomains") || !metadata.get("skinDomains").isJsonArray()) {

@@ -80,18 +80,16 @@ public class ParseUtil {
         }
     }
 
-    public static Optional<PublicKey> getPublicKey(String url) {
-        URI root = URI.create(url);
+    /** 服务端每次从同一份文档读取公钥和域名，仅在传输失败时重试。 */
+    public static JsonObject readMetadataWithRetries(URI root) {
         for (int attempt = 1; ; attempt++) {
             try {
-                return parseMetadataPublicKey(readMetadata(root));
-            } catch (JsonParseException e) {
-                throw new IllegalStateException("Malformed metadata from " + url, e);
+                return readMetadata(root);
             } catch (IOException e) {
                 if (attempt >= MAX_ATTEMPTS) {
-                    throw new UncheckedIOException("Cannot load metadata from " + url, e);
+                    throw new UncheckedIOException("Cannot load metadata from " + root, e);
                 }
-                LOGGER.warn("Failed to fetch metadata from {} ({}/{}); retrying", url, attempt, MAX_ATTEMPTS, e);
+                LOGGER.warn("Failed to fetch metadata from {} ({}/{}); retrying", root, attempt, MAX_ATTEMPTS, e);
             }
         }
     }

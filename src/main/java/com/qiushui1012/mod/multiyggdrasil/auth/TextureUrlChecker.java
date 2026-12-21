@@ -38,7 +38,7 @@ public class TextureUrlChecker {
         }
 
         final String domain = uri.getHost();
-        if (domain == null) {
+        if (domain == null || domain.endsWith(".") || uri.getRawUserInfo() != null || uri.getPort() == 0 || uri.getPort() > 65535) {
             return false;
         }
         final String decodedDomain = IDN.toUnicode(domain);

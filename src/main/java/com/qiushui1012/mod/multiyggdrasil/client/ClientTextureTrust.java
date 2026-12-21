@@ -12,6 +12,7 @@ import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.services.response.MinecraftTexturesPayload;
 import com.mojang.logging.LogUtils;
 import com.mojang.util.UUIDTypeAdapter;
+import com.qiushui1012.mod.multiyggdrasil.auth.TextureAuthority;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -42,7 +43,7 @@ public final class ClientTextureTrust {
             LOGGER.debug("Vanilla texture discovery unavailable", e);
             vanilla = MinecraftProfileTextures.EMPTY;
         }
-        return resolve(vanilla, property, TextureAuthority::configured);
+        return resolve(vanilla, property, TextureAuthority::configuredForClient);
     }
 
     static MinecraftProfileTextures resolve(MinecraftProfileTextures vanilla, Property property, Supplier<List<TextureAuthority>> sources) {

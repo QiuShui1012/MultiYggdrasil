@@ -1,6 +1,8 @@
 package com.qiushui1012.mod.multiyggdrasil.auth;
 
+import com.google.gson.JsonObject;
 import com.mojang.authlib.ProfileLookupCallback;
+import com.mojang.authlib.SignatureState;
 import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
 import com.mojang.authlib.minecraft.InsecurePublicKeyException;
@@ -24,11 +26,13 @@ import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPairGenerator;
-import java.security.Signature;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -39,6 +43,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class SessionLookupTest {
+    private static final MinecraftServicesDiscoveryService OFFLINE = MinecraftServicesDiscoveryService.createOffline(Proxy.NO_PROXY);
     private final UUID id = UUID.randomUUID();
     private HttpServer server;
     private String host;
@@ -61,7 +66,7 @@ public class SessionLookupTest {
     }
 
     private MultiYggdrasilMcSessionService sessions() {
-        return new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("first"), source("second")));
+        return new MultiYggdrasilMcSessionService(OFFLINE, ServicesKeySet.EMPTY, List.of(), List.of(source("first"), source("second")));
     }
 
     private AtomicInteger respond(String path, int status, String body) {
@@ -86,7 +91,7 @@ public class SessionLookupTest {
         respond("/failed/session/minecraft/hasJoined", 503, "{}");
         respond("/valid/session/minecraft/hasJoined", 200, "{\"id\":\"" + id + "\"}");
         AtomicInteger unused = respond("/unused/", 204, "");
-        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(
+        var session = new MultiYggdrasilMcSessionService(OFFLINE, ServicesKeySet.EMPTY, List.of(), List.of(
             source("empty"), source("incomplete"), source("failed"), source("valid"), source("unused")
         ));
         ProfileResult result = session.hasJoinedServer("example", "server", null);
@@ -103,7 +108,7 @@ public class SessionLookupTest {
         respond("/failed/session/minecraft/hasJoined", 503, "{}");
         respond("/second/", 200, response);
         respond("/third/", 200, response);
-        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("failed"), source("second")));
+        var session = new MultiYggdrasilMcSessionService(OFFLINE, ServicesKeySet.EMPTY, List.of(), List.of(source("failed"), source("second")));
         var login = session.hasJoinedServer("example", "server", null);
         assertNotNull(login);
         var profile = login.profile();
@@ -113,7 +118,7 @@ public class SessionLookupTest {
         assertEquals(1, profile.properties().size());
         assertEquals("signed", profile.properties().get("textures").iterator().next().signature());
 
-        var other = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("third")));
+        var other = new MultiYggdrasilMcSessionService(OFFLINE, ServicesKeySet.EMPTY, List.of(), List.of(source("third")));
         var next = other.hasJoinedServer("example", "server", null);
         assertNotNull(next);
         assertEquals("third", AuthenticatedSource.name(next.profile()));
@@ -165,8 +170,9 @@ public class SessionLookupTest {
     @Test
     public void ignoresInvalidSourcesBeforeSessionAndNameLookup() throws AuthenticationException {
         var invalid = new OfficialYggdrasilSource("foo", "file:///example", host, "bad host", 0);
+        var missingHost = new BlessingSkinYggdrasilSource("bar", "https://", 0);
         var service = new MultiYggdrasilAuthService(MinecraftServicesDiscoveryService.createOffline(Proxy.NO_PROXY),
-            List.of(invalid, source("second")));
+            List.of(invalid, missingHost, source("second")));
         respond("/second/", 200, "{\"id\":\"" + id + "\",\"name\":\"example\"}");
         var login = service.createMinecraftSessionService().hasJoinedServer("example", "server", null);
         assertNotNull(login);
@@ -185,6 +191,43 @@ public class SessionLookupTest {
     }
 
     @Test
+    public void onlyAllowsStandardMinecraftTexturesWhenDiscoveryIsOffline() {
+        var session = sessions();
+        for (String url : List.of("https://textures.minecraft.net/texture/abc", "http://textures.minecraft.net/texture/123")) {
+            var result = session.unpackTextures(new Property("textures", textureValue(url)));
+            assertNotNull(result.skin());
+            assertEquals(url, result.skin().getUrl());
+        }
+        for (String url : List.of("https://example.org/skin", "https://textures.minecraft.net.invalid/texture/abc",
+            "https://foo@textures.minecraft.net/texture/abc", "https://textures.minecraft.net:65536/texture/abc",
+            "https://textures.minecraft.net/other/abc", "https://bugs.mojang.com./texture/abc")) {
+            assertSame(url, MinecraftProfileTextures.EMPTY, session.unpackTextures(new Property("textures", textureValue(url))));
+        }
+    }
+
+    @Test
+    public void keepsOfficialSignaturesWhenDiscoveryAndExternalMetadataAreUnavailable() throws GeneralSecurityException {
+        var pair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        var key = MinecraftServicesKeyInfo.parse(pair.getPublic().getEncoded());
+        ServicesKeySet official = type -> type == ServicesKeyType.PROFILE_PROPERTY ? List.of(key) : List.of();
+        var session = new MultiYggdrasilMcSessionService(OFFLINE, official, List.of(CompletableFuture.completedFuture(null)), List.of());
+        String value = textureValue("https://textures.minecraft.net/texture/abc");
+        var valid = new Property("textures", value, TextureAuthorityTest.sign(pair, value));
+        assertEquals(value, session.getSecurePropertyValue(valid));
+        String foreign = textureValue("https://example.org/texture/abc");
+        var invalid = new Property("textures", foreign, TextureAuthorityTest.sign(pair, foreign));
+        assertSame(MinecraftProfileTextures.EMPTY, session.unpackTextures(invalid));
+        assertThrows(InsecurePublicKeyException.InvalidException.class, () -> session.getSecurePropertyValue(invalid));
+        var changed = new Property("textures", value, invalid.signature());
+        assertThrows(InsecurePublicKeyException.InvalidException.class, () -> session.getSecurePropertyValue(changed));
+    }
+
+    private static String textureValue(String url) {
+        String json = "{\"textures\":{\"SKIN\":{\"url\":\"" + url + "\"}}}";
+        return Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
     public void joinFailsIfEverySourceRejectsIt() {
         respond("/first/", 403, "{}");
         AtomicInteger second = respond("/second/", 403, "{}");
@@ -198,7 +241,7 @@ public class SessionLookupTest {
         respond("/failed" + path, 503, "{}");
         respond("/other" + path, 200, "{\"id\":\"" + UUID.randomUUID() + "\",\"name\":\"foo\",\"properties\":[]}");
         respond("/valid" + path, 200, "{\"id\":\"" + id + "\",\"name\":\"bar\",\"properties\":[]}");
-        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("failed"), source("other"), source("valid")));
+        var session = new MultiYggdrasilMcSessionService(OFFLINE, ServicesKeySet.EMPTY, List.of(), List.of(source("failed"), source("other"), source("valid")));
         ProfileResult result = session.fetchProfile(id, true);
         assertNotNull(result);
         assertEquals(id, result.profile().id());
@@ -234,17 +277,71 @@ public class SessionLookupTest {
     }
 
     @Test
-    public void restrictsExternalKeysToTextures() throws GeneralSecurityException {
+    public void restrictsExternalKeysToTexturesFromTheSigningAuthority() throws GeneralSecurityException {
         var pair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
-        var key = MinecraftServicesKeyInfo.parse(pair.getPublic().getEncoded());
-        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(key), List.of());
-        Signature signer = Signature.getInstance("SHA1withRSA");
-        signer.initSign(pair.getPrivate());
-        signer.update("example".getBytes(StandardCharsets.UTF_8));
-        String signature = Base64.getEncoder().encodeToString(signer.sign());
-        assertEquals("example", session.getSecurePropertyValue(new Property("textures", "example", signature)));
+        var other = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        var session = new MultiYggdrasilMcSessionService(OFFLINE, ServicesKeySet.EMPTY, List.of(
+            CompletableFuture.completedFuture(TextureAuthority.fromMetadata(TextureAuthorityTest.metadata(pair, "example.org"))),
+            CompletableFuture.completedFuture(TextureAuthority.fromMetadata(TextureAuthorityTest.metadata(other, "foo.example.org")))
+        ), List.of());
+        String value = textureValue("https://example.org/a");
+        String signature = TextureAuthorityTest.sign(pair, value);
+        var valid = new Property("textures", value, signature);
+        assertEquals(value, session.getSecurePropertyValue(valid));
+        assertEquals(SignatureState.SIGNED, session.unpackTextures(valid).signatureState());
+        assertNotNull(session.unpackTextures(valid).skin());
         assertThrows(InsecurePublicKeyException.InvalidException.class,
-            () -> session.getSecurePropertyValue(new Property("foo", "example", signature)));
+            () -> session.getSecurePropertyValue(new Property("foo", value, signature)));
+        String mixed = "{\"textures\":{\"SKIN\":{\"url\":\"https://example.org/a\"},\"CAPE\":{\"url\":\"https://foo.example.org/b\"}}}";
+        String encoded = Base64.getEncoder().encodeToString(mixed.getBytes(StandardCharsets.UTF_8));
+        for (Property rejected : List.of(new Property("textures", encoded, TextureAuthorityTest.sign(pair, encoded)),
+            new Property("textures", value, TextureAuthorityTest.sign(other, value)), new Property("textures", value, "!"))) {
+            assertSame(MinecraftProfileTextures.EMPTY, session.unpackTextures(rejected));
+            assertThrows(InsecurePublicKeyException.InvalidException.class, () -> session.getSecurePropertyValue(rejected));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void loadsTextureSourcesIndependentlyWithoutBlockingSessions() throws Exception {
+        var pair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        var slow = new BlessingSkinYggdrasilSource("slow", "https://littleskin.cn/api/yggdrasil/", 1);
+        var ready = new BlessingSkinYggdrasilSource("ready", "https://account.ely.by/api/authlib-injector/", 2);
+        var failed = new BlessingSkinYggdrasilSource("failed", "https://example.org/", 3);
+        var pending = new CompletableFuture<JsonObject>();
+        var started = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        try {
+            var loads = MultiYggdrasilAuthService.loadTextureAuthorities(List.of(source("foo"), slow, ready, ready, failed), root -> {
+                calls.incrementAndGet();
+                if (root.getHost().equals("littleskin.cn")) {
+                    started.countDown();
+                    return pending.join();
+                }
+                if (root.getHost().equals("account.ely.by")) {
+                    return TextureAuthorityTest.metadata(pair, "ely.by", ".ely.by");
+                }
+                throw new IllegalStateException("Metadata unavailable");
+            });
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            assertNotNull(loads.get(1).get(5, TimeUnit.SECONDS));
+            assertNull(loads.get(2).get(5, TimeUnit.SECONDS));
+            assertEquals(3, calls.get());
+            var session = new MultiYggdrasilMcSessionService(OFFLINE, ServicesKeySet.EMPTY, loads, List.of(source("foo")));
+            respond("/foo/session/minecraft/hasJoined", 200, "{\"id\":\"" + id + "\"}");
+            assertNotNull(session.hasJoinedServer("example", "server", null));
+            String value = textureValue("https://skins.ely.by/skin");
+            var trusted = new Property("textures", value, TextureAuthorityTest.sign(pair, value));
+            assertEquals(value, session.getSecurePropertyValue(trusted));
+            String delayedValue = textureValue("https://littleskin.cn/skin");
+            var delayed = new Property("textures", delayedValue, TextureAuthorityTest.sign(pair, delayedValue));
+            assertSame(MinecraftProfileTextures.EMPTY, session.unpackTextures(delayed));
+            assertNotNull(session.unpackTextures(new Property("textures", textureValue("https://textures.minecraft.net/texture/abc"))).skin());
+            pending.complete(TextureAuthorityTest.metadata(pair, "littleskin.cn"));
+            assertNotNull(loads.getFirst().get(5, TimeUnit.SECONDS));
+            assertEquals(delayedValue, session.getSecurePropertyValue(delayed));
+        } finally {
+            pending.cancel(false);
+        }
     }
 
     @Test

@@ -21,9 +21,9 @@ import com.mojang.authlib.minecraft.SessionService;
 import com.mojang.authlib.minecraft.client.MinecraftClient;
 import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.properties.PropertyMap;
+import com.mojang.authlib.services.MinecraftServicesDiscoveryService;
 import com.mojang.authlib.services.ProfileActionType;
 import com.mojang.authlib.services.ProfileResult;
-import com.mojang.authlib.services.ServicesKeyInfo;
 import com.mojang.authlib.services.ServicesKeySet;
 import com.mojang.authlib.services.ServicesKeyType;
 import com.mojang.authlib.services.request.JoinMinecraftServerRequest;
@@ -51,21 +51,26 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** 依照配置优先级查询会话与档案，每个来源独立处理服务故障。 */
 public final class MultiYggdrasilMcSessionService implements SessionService {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Pattern OFFLINE_TEXTURE = Pattern.compile("https?://textures\\.minecraft\\.net/texture/[0-9a-f]+");
 
     private final List<BaseYggdrasilSource> sources;
     private final MinecraftClient client;
     private final Proxy proxy;
+    private final MinecraftServicesDiscoveryService discovery;
     private final ServicesKeySet servicesKeySet;
-    private final List<ServicesKeyInfo> textureKeys;
+    private final List<CompletableFuture<@Nullable TextureAuthority>> textureAuthorities;
     private final Gson gson = new GsonBuilder().registerTypeAdapter(UUID.class, new UUIDTypeAdapter()).create();
     private final LoadingCache<UUID, Optional<ProfileResult>> insecureProfiles = CacheBuilder
         .newBuilder()
@@ -78,12 +83,14 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
         });
 
     MultiYggdrasilMcSessionService(
-        Proxy proxy, ServicesKeySet servicesKeySet, List<ServicesKeyInfo> textureKeys, List<BaseYggdrasilSource> sources
+        MinecraftServicesDiscoveryService discovery, ServicesKeySet servicesKeySet,
+        List<CompletableFuture<@Nullable TextureAuthority>> textureAuthorities, List<BaseYggdrasilSource> sources
     ) {
-        this.proxy = proxy;
+        this.discovery = discovery;
+        proxy = discovery.getProxy();
         client = MinecraftClient.unauthenticated(proxy);
         this.servicesKeySet = servicesKeySet;
-        this.textureKeys = List.copyOf(textureKeys);
+        this.textureAuthorities = List.copyOf(textureAuthorities);
         this.sources = List.copyOf(sources);
     }
 
@@ -194,9 +201,10 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
 
     @Override
     public MinecraftProfileTextures unpackTextures(final Property packedTextures) {
+        if (!"textures".equals(packedTextures.name())) {
+            return MinecraftProfileTextures.EMPTY;
+        }
         final String value = packedTextures.value();
-        final SignatureState signatureState = getPropertySignatureState(packedTextures);
-
         final @Nullable MinecraftTexturesPayload result;
         try {
             final String json = new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
@@ -218,12 +226,36 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
             }
         }
 
+        List<String> urls = textures.values().stream().map(MinecraftProfileTexture::getUrl).toList();
+        SignatureState signatureState = officialSignatureState(packedTextures);
+        if (signatureState == SignatureState.INVALID && trustedExternalTextures(packedTextures, urls)) {
+            signatureState = SignatureState.SIGNED;
+        } else if (!officialTextureUrls(urls)) {
+            return MinecraftProfileTextures.EMPTY;
+        }
         return new MinecraftProfileTextures(
             textures.get(MinecraftProfileTexture.Type.SKIN),
             textures.get(MinecraftProfileTexture.Type.CAPE),
             textures.get(MinecraftProfileTexture.Type.ELYTRA),
             signatureState
         );
+    }
+
+    private boolean trustedExternalTextures(Property property, List<String> urls) {
+        @Nullable String signature = property.signature();
+        // 一个皮肤站超时不影响其他已就绪的来源，也不阻塞当前会话。
+        List<TextureAuthority> ready = textureAuthorities.stream()
+            .map(task -> task.getNow(null)).filter(Objects::nonNull).toList();
+        return signature != null && TextureAuthority.isTrusted(ready, property.value(), signature, urls);
+    }
+
+    private boolean officialTextureUrls(List<String> urls) {
+        try {
+            return urls.stream().allMatch(discovery::isAllowedTextureDomain);
+        } catch (MinecraftClientException e) {
+            LOGGER.debug("Official texture discovery unavailable", e);
+            return urls.stream().allMatch(OFFLINE_TEXTURE.asMatchPredicate());
+        }
     }
 
     @Nullable
@@ -238,7 +270,15 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
 
     @Override
     public String getSecurePropertyValue(Property property) throws InsecurePublicKeyException {
-        return switch (getPropertySignatureState(property)) {
+        SignatureState state;
+        if ("textures".equals(property.name()) && property.hasSignature()) {
+            MinecraftProfileTextures textures = unpackTextures(property);
+            // Authlib 10 的 EMPTY 自带 SIGNED 状态，拒绝空结果后才能返回原始纹理属性。
+            state = textures == MinecraftProfileTextures.EMPTY ? SignatureState.INVALID : textures.signatureState();
+        } else {
+            state = officialSignatureState(property);
+        }
+        return switch (state) {
             case UNSIGNED ->
                 throw new InsecurePublicKeyException.MissingException("Missing signature from \"" + property.name() + "\"");
             case INVALID ->
@@ -247,18 +287,12 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
         };
     }
 
-    private SignatureState getPropertySignatureState(final Property property) {
+    private SignatureState officialSignatureState(final Property property) {
         if (!property.hasSignature()) {
             return SignatureState.UNSIGNED;
         }
-        if (servicesKeySet.keys(ServicesKeyType.PROFILE_PROPERTY).stream().anyMatch(key -> key.validateProperty(property))) {
-            return SignatureState.SIGNED;
-        }
-        // 皮肤站的公钥只证明纹理来源，不能作为玩家证书或其他档案属性的信任依据。
-        if ("textures".equals(property.name()) && textureKeys.stream().anyMatch(key -> key.validateProperty(property))) {
-            return SignatureState.SIGNED;
-        }
-        return SignatureState.INVALID;
+        return servicesKeySet.keys(ServicesKeyType.PROFILE_PROPERTY).stream().anyMatch(key -> key.validateProperty(property))
+            ? SignatureState.SIGNED : SignatureState.INVALID;
     }
 
     @Nullable

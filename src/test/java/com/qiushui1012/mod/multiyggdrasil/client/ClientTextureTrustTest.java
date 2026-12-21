@@ -5,6 +5,8 @@ import com.mojang.authlib.minecraft.MinecraftProfileTexture;
 import com.mojang.authlib.minecraft.MinecraftProfileTextures;
 import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.services.MinecraftServicesDiscoveryService;
+import com.qiushui1012.mod.multiyggdrasil.auth.TextureAuthority;
+import com.qiushui1012.mod.multiyggdrasil.auth.TextureAuthorityTest;
 import org.junit.Test;
 
 import java.net.Proxy;

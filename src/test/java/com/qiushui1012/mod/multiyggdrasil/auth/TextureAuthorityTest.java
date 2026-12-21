@@ -1,4 +1,4 @@
-package com.qiushui1012.mod.multiyggdrasil.client;
+package com.qiushui1012.mod.multiyggdrasil.auth;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -31,7 +31,7 @@ public class TextureAuthorityTest {
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
-    static JsonObject metadata(KeyPair pair, String... domains) {
+    public static JsonObject metadata(KeyPair pair, String... domains) {
         JsonObject metadata = new JsonObject();
         String key = Base64.getEncoder().encodeToString(pair.getPublic().getEncoded());
         metadata.addProperty("signaturePublickey", "-----BEGIN PUBLIC KEY-----\n" + key + "\n-----END PUBLIC KEY-----");
@@ -43,7 +43,7 @@ public class TextureAuthorityTest {
         return metadata;
     }
 
-    static String sign(KeyPair pair, String value) throws GeneralSecurityException {
+    public static String sign(KeyPair pair, String value) throws GeneralSecurityException {
         Signature signer = Signature.getInstance("SHA1withRSA");
         signer.initSign(pair.getPrivate());
         signer.update(value.getBytes(StandardCharsets.UTF_8));
@@ -68,7 +68,8 @@ public class TextureAuthorityTest {
         assertFalse(TextureAuthority.isTrusted(sources, value, "!", allowed));
         assertFalse(TextureAuthority.isTrusted(sources, value, signature, Collections.emptyList()));
         for (String url : Arrays.asList("https://bar.example.org/b", "https://notfoo.example.org/a", "file:///a",
-            "https://example.org@foo.example.org/a", "https://example.org./a", "https://example.org.invalid/a", "https://[")) {
+            "https://example.org@foo.example.org/a", "https://example.org./a", "https://example.org.invalid/a",
+            "https://example.org:0/a", "https://example.org:65536/a", "https://[")) {
             assertFalse(TextureAuthority.isTrusted(sources, value, signature, Arrays.asList(allowed.get(0), url)));
         }
         assertThrows(IllegalArgumentException.class, () -> TextureAuthority.fromMetadata(metadata(first)));
