@@ -97,6 +97,29 @@ public class MultiSourceAuthTest {
     }
 
     @Test
+    public void recordsOnlyTheSuccessfulSessionAndIgnoresSuppliedSources() throws Exception {
+        String marker = "multiyggdrasil:login_source";
+        String supplied = PROFILE.replace("[]", "[{\"name\":\"" + marker + "\",\"value\":\"first\"},{\"name\":\"textures\",\"value\":\"skin\"}]");
+        reply("/first" + CHECK, 503, "{}");
+        reply("/second" + CHECK, 200, "{}");
+        reply("/third" + CHECK, 200, supplied);
+        GameProfile login = sessions.hasJoinedServer(player, "server", null);
+        assertEquals(player, login);
+        assertEquals("third", AuthenticatedSource.get(login));
+        assertNull(AuthenticatedSource.get(player));
+        assertFalse(login.getProperties().containsKey(marker));
+        assertEquals("skin", login.getProperties().get("textures").iterator().next().getValue());
+
+        reply("/first/session/minecraft/profile/" + UUID_TEXT, 200, supplied);
+        GameProfile lookup = sessions.fillProfileProperties(player, true);
+        assertNull(AuthenticatedSource.get(lookup));
+        assertFalse(lookup.getProperties().containsKey(marker));
+        assertFalse(player.getProperties().containsKey(marker));
+        assertTrue(lookup.getProperties().containsKey("textures"));
+        assertEquals("third", AuthenticatedSource.get(login));
+    }
+
+    @Test
     public void distinguishesMissingSessionFromUnavailableSource() throws Exception {
         reply("/first" + CHECK, 204, "");
         reply("/second" + CHECK, 200, "{}");
