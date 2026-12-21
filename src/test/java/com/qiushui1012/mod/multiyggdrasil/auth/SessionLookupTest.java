@@ -1,0 +1,151 @@
+package com.qiushui1012.mod.multiyggdrasil.auth;
+
+import com.mojang.authlib.Environment;
+import com.mojang.authlib.GameProfile;
+import com.mojang.authlib.ProfileLookupCallback;
+import com.mojang.authlib.exceptions.AuthenticationException;
+import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
+import com.mojang.authlib.yggdrasil.ProfileResult;
+import com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+
+public class SessionLookupTest {
+    private final UUID id = UUID.randomUUID();
+    private HttpServer server;
+    private String host;
+    private YggdrasilAuthenticationService auth;
+
+    @Before
+    public void setUp() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.start();
+        host = "http://127.0.0.1:" + server.getAddress().getPort();
+        respond("/keys/publickeys", 200, "{}");
+        auth = new YggdrasilAuthenticationService(Proxy.NO_PROXY, source("keys"));
+    }
+
+    @After
+    public void tearDown() {
+        server.stop(0);
+    }
+
+    private Environment source(String name) {
+        String url = host + "/" + name;
+        return new Environment(url, url, url, name);
+    }
+
+    private MultiYggdrasilMcSessionService sessions() {
+        return new MultiYggdrasilMcSessionService(auth, List.of(source("first"), source("second")));
+    }
+
+    private AtomicInteger respond(String path, int status, String body) {
+        AtomicInteger calls = new AtomicInteger();
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        server.createContext(path, exchange -> {
+            try (exchange) {
+                calls.incrementAndGet();
+                exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+                if (bytes.length > 0) {
+                    exchange.getResponseBody().write(bytes);
+                }
+            }
+        });
+        return calls;
+    }
+
+    @Test
+    public void looksPastUnmatchedAndUnavailableSources() throws AuthenticationException {
+        respond("/empty/session/minecraft/hasJoined", 204, "");
+        respond("/incomplete/session/minecraft/hasJoined", 200, "{}");
+        respond("/failed/session/minecraft/hasJoined", 503, "{}");
+        respond("/valid/session/minecraft/hasJoined", 200, "{\"id\":\"" + id + "\"}");
+        AtomicInteger unused = respond("/unused/", 204, "");
+        var session = new MultiYggdrasilMcSessionService(auth, List.of(
+            source("empty"), source("incomplete"), source("failed"), source("valid"), source("unused")
+        ));
+        ProfileResult result = session.hasJoinedServer("example", "server", null);
+        assertNotNull(result);
+        assertEquals(id, result.profile().getId());
+        assertEquals(0, unused.get());
+    }
+
+    @Test
+    public void rejectsSessionsWithoutAnId() throws AuthenticationException {
+        respond("/first/", 204, "");
+        respond("/second/", 200, "{}");
+        assertNull(sessions().hasJoinedServer("example", "server", null));
+    }
+
+    @Test
+    public void reportsUnavailableWhenNoSourceCanVerify() {
+        respond("/first/", 503, "{}");
+        AtomicInteger second = respond("/second/", 204, "");
+        assertThrows(AuthenticationUnavailableException.class, () -> sessions().hasJoinedServer("example", "server", null));
+        assertEquals(1, second.get());
+    }
+
+    @Test
+    public void neverSendsTheTokenAgainAfterJoining() throws AuthenticationException {
+        respond("/first/session/minecraft/join", 204, "");
+        AtomicInteger second = respond("/second/", 403, "{}");
+        sessions().joinServer(id, "example", "server");
+        assertEquals(0, second.get());
+    }
+
+    @Test
+    public void joinFailsIfEverySourceRejectsIt() {
+        respond("/first/", 403, "{}");
+        AtomicInteger second = respond("/second/", 403, "{}");
+        assertThrows(AuthenticationException.class, () -> sessions().joinServer(id, "example", "server"));
+        assertEquals(1, second.get());
+    }
+
+    @Test
+    public void fetchesOnlyTheRequestedProfile() {
+        String path = "/session/minecraft/profile/" + id.toString().replace("-", "");
+        respond("/failed" + path, 503, "{}");
+        respond("/other" + path, 200, "{\"id\":\"" + UUID.randomUUID() + "\",\"name\":\"foo\",\"properties\":[]}");
+        respond("/valid" + path, 200, "{\"id\":\"" + id + "\",\"name\":\"bar\",\"properties\":[]}");
+        var session = new MultiYggdrasilMcSessionService(auth, List.of(source("failed"), source("other"), source("valid")));
+        ProfileResult result = session.fetchProfile(id, true);
+        assertNotNull(result);
+        assertEquals(id, result.profile().getId());
+    }
+
+    @Test
+    public void looksUpMissingNamesAtTheNextSource() {
+        respond("/first/", 204, "");
+        respond("/second/", 200, "[{\"id\":\"" + id + "\",\"name\":\"example\"}]");
+        var repo = new MultiYggdrasilGameProfileRepo(Proxy.NO_PROXY, List.of(source("first"), source("second")));
+        List<UUID> found = new ArrayList<>();
+        repo.findProfilesByNames(new String[]{"example"}, new ProfileLookupCallback() {
+            @Override
+            public void onProfileLookupSucceeded(GameProfile profile) {
+                found.add(profile.getId());
+            }
+
+            @Override
+            public void onProfileLookupFailed(String name, Exception exception) {
+                throw new AssertionError(name, exception);
+            }
+        });
+        assertEquals(List.of(id), found);
+    }
+}

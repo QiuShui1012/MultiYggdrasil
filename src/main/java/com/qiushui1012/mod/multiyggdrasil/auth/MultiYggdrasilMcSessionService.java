@@ -18,6 +18,7 @@ import com.mojang.authlib.minecraft.MinecraftProfileTexture;
 import com.mojang.authlib.minecraft.MinecraftSessionService;
 import com.mojang.authlib.minecraft.client.MinecraftClient;
 import com.mojang.authlib.properties.Property;
+import com.mojang.authlib.properties.PropertyMap;
 import com.mojang.authlib.yggdrasil.ProfileActionType;
 import com.mojang.authlib.yggdrasil.ProfileResult;
 import com.mojang.authlib.yggdrasil.ServicesKeySet;
@@ -88,28 +89,27 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
         final String serverId
     ) throws AuthenticationException {
         final JoinMinecraftServerRequest request = new JoinMinecraftServerRequest(authenticationToken, profileId, serverId);
-        boolean success = false;
-        MinecraftClientException e = new MinecraftClientException(
-            MinecraftClientException.ErrorType.SERVICE_UNAVAILABLE,
-            "No valid environments",
-            new AuthenticationException()
-        );
-        for (final URL joinUrl : joinUrls) {
+        @Nullable AuthenticationException lastFailure = null;
+        for (URL joinUrl : joinUrls) {
             try {
                 client.post(joinUrl, request, Void.class);
-                success = true;
-            } catch (final MinecraftClientException ex) {
-                e = ex;
+                return;
+            } catch (MinecraftClientException e) {
+                lastFailure = e.toAuthenticationException();
             }
         }
-        if (!success) throw e.toAuthenticationException();
+        if (lastFailure != null) {
+            throw lastFailure;
+        }
+        throw new AuthenticationUnavailableException("No session servers configured");
     }
 
+    @Nullable
     @Override
     public ProfileResult hasJoinedServer(
         final String profileName,
         final String serverId,
-        final InetAddress address
+        @Nullable final InetAddress address
     ) throws AuthenticationUnavailableException {
         final Map<String, Object> arguments = new HashMap<>();
 
@@ -120,37 +120,28 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
             arguments.put("ip", address.getHostAddress());
         }
 
-        HasJoinedMinecraftServerResponse response;
-        response = null;
+        final String query = HttpAuthenticationService.buildQuery(arguments);
+        @Nullable AuthenticationUnavailableException unavailable = null;
         for (URL checkUrl : checkUrls) {
             try {
-                final URL url = HttpAuthenticationService.concatenateURL(checkUrl, HttpAuthenticationService.buildQuery(arguments));
-                HasJoinedMinecraftServerResponse responseCache = client.get(url, HasJoinedMinecraftServerResponse.class);
-                if (responseCache == null) continue;
-                response = responseCache;
-                break;
-            } catch (final MinecraftClientException e) {
-                if (e.toAuthenticationException() instanceof final AuthenticationUnavailableException unavailable) {
-                    throw unavailable;
+                URL url = HttpAuthenticationService.concatenateURL(checkUrl, query);
+                HasJoinedMinecraftServerResponse response = client.get(url, HasJoinedMinecraftServerResponse.class);
+                if (response != null && response.id() != null) {
+                    return profileResult(response.id(), profileName, response.properties(), response.profileActions());
                 }
-                return null;
+            } catch (MinecraftClientException e) {
+                if (e.toAuthenticationException() instanceof AuthenticationUnavailableException failure) {
+                    unavailable = failure;
+                }
+                LOGGER.debug("Session check failed at {}", checkUrl, e);
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("Invalid session response from {}", checkUrl, e);
             }
         }
-
-        if (response != null && response.id() != null) {
-            final GameProfile result = new GameProfile(response.id(), profileName);
-
-            if (response.properties() != null) {
-                result.getProperties().putAll(response.properties());
-            }
-
-            final Set<ProfileActionType> profileActions = response.profileActions().stream()
-                .map(ProfileAction::type)
-                .collect(Collectors.toSet());
-            return new ProfileResult(result, profileActions);
-        } else {
-            return null;
+        if (unavailable != null) {
+            throw unavailable;
         }
+        return null;
     }
 
     @Override
@@ -199,33 +190,29 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
 
     @Nullable
     private ProfileResult fetchProfileUncached(final UUID profileId, final boolean requireSecure) {
-        MinecraftProfilePropertiesResponse response = null;
+        String path = "profile/" + UndashedUuid.toString(profileId) + "?unsigned=" + !requireSecure;
         for (String baseUrl : baseUrls) {
             try {
-                URL url = HttpAuthenticationService.constantURL(baseUrl + "profile/" + UndashedUuid.toString(profileId));
-                url = HttpAuthenticationService.concatenateURL(url, "unsigned=" + !requireSecure);
-                MinecraftProfilePropertiesResponse responseCache = client.get(url, MinecraftProfilePropertiesResponse.class);
-                if (responseCache == null) continue;
-                response = responseCache;
-                break;
-            } catch (final MinecraftClientException | IllegalArgumentException e) {
-                LOGGER.warn("Couldn't look up profile properties for {}", profileId, e);
-                return null;
+                URL url = HttpAuthenticationService.constantURL(baseUrl + path);
+                MinecraftProfilePropertiesResponse response = client.get(url, MinecraftProfilePropertiesResponse.class);
+                if (response == null || !profileId.equals(response.id()) || response.name() == null || response.name().isBlank()) {
+                    continue;
+                }
+                return profileResult(profileId, response.name(), response.properties(), response.profileActions());
+            } catch (MinecraftClientException | IllegalArgumentException e) {
+                LOGGER.warn("Couldn't look up profile {} at {}", profileId, baseUrl, e);
             }
         }
+        return null;
+    }
 
-        if (response == null) {
-            LOGGER.debug("Couldn't fetch profile properties for {} as the profile does not exist", profileId);
-            return null;
+    private static ProfileResult profileResult(UUID id, String name, @Nullable PropertyMap properties, Set<ProfileAction> actions) {
+        GameProfile profile = new GameProfile(id, name);
+        if (properties != null) {
+            profile.getProperties().putAll(properties);
         }
-
-        final GameProfile profile = response.toProfile();
-        final Set<ProfileActionType> profileActions = response.profileActions().stream()
-            .map(ProfileAction::type)
-            .collect(Collectors.toSet());
-
-        LOGGER.debug("Successfully fetched profile properties for {}", profile);
-        return new ProfileResult(profile, profileActions);
+        Set<ProfileActionType> types = actions.stream().map(ProfileAction::type).collect(Collectors.toSet());
+        return new ProfileResult(profile, types);
     }
 
     @Override

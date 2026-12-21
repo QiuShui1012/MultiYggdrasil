@@ -100,6 +100,9 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
                         request,
                         ProfileSearchResultsResponse.class
                     );
+                    if (response == null) {
+                        break;
+                    }
                     failCount = 0;
 
                     LOGGER.debug(
