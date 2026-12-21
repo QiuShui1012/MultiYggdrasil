@@ -8,8 +8,7 @@ on:
     paths:
       - .github/workflows/**
       - .github/actions/prepare-qualia/**
-      - .github/release/artifacts.py
-      - .github/release/common.py
+      - .github/release/**
       - src/**
       - versions/**
       - gradle/**
