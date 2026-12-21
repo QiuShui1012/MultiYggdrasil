@@ -118,11 +118,7 @@ public class ParseUtil {
                 if (metadata == null) {
                     throw new IllegalStateException("Empty metadata document from " + url);
                 }
-                JsonPrimitive key = metadata.getAsJsonPrimitive("signaturePublickey");
-                if (key == null) {
-                    return Optional.empty();
-                }
-                return Optional.of(parseSignaturePublicKey(key.getAsString()));
+                return parseMetadataPublicKey(metadata);
             } catch (JsonParseException | IllegalArgumentException e) {
                 MultiYggdrasil.LOGGER.error("Failed to read metadata from {}", url, e);
                 throw new IllegalStateException(e);
@@ -136,5 +132,15 @@ public class ParseUtil {
 
         MultiYggdrasil.LOGGER.error("Failed to fetch metadata from {} after {} attempts.", url, MAX_ATTEMPTS, lastFailure);
         throw new IllegalStateException(lastFailure);
+    }
+
+    static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
+        JsonPrimitive key = metadata.getAsJsonPrimitive("signaturePublickey");
+        if (key == null) {
+            key = metadata.getAsJsonPrimitive("signaturePublicKey");
+        }
+        return Optional.ofNullable(key)
+            .map(JsonPrimitive::getAsString)
+            .map(ParseUtil::parseSignaturePublicKey);
     }
 }
