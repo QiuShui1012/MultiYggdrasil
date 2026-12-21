@@ -3,7 +3,11 @@
   "package": "com.qiushui1012.mod.multiyggdrasil.mixin",
   "server": [
     "LogicalServerSaveMixin",
-    "PhysicalServerStartMixin"
+    "PhysicalServerStartMixin",
+    "ServerPlayerTabSourceDisplayMixin",
+    "ChatTypeSourceDisplayMixin",
+    "ServerScoreboardSourceDisplayMixin",
+    "PlayerListSourceDisplayMixin"
   ],
   "client": [
     "client.SkinTextureMixin"

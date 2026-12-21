@@ -24,6 +24,20 @@ MultiYggdrasil 是一个运行于 Forge | Fabric | NeoForge 的模组。
 2. 放入 `/mods` 文件夹
 3. 启动游戏
 
+## 登录来源标识
+
+专用服务器默认隐藏登录来源。将独立服务端配置中的 `show_login_source` 设为 `true` 后，玩家会在 Tab 列表和聊天发送者名称前看到 `[LittleSkin]` 等标识。观看者无需安装模组。
+
+| 加载器 | 服务端配置位置 | 生效方式 |
+|:---|:---|:---|
+| Fabric | `config/multiyggdrasil-server.toml` | 服务端启动时读取，通过原版玩家列表和聊天包同步显示结果。 |
+| Forge | `<世界目录>/serverconfig/multiyggdrasil-server.toml` | 使用 `SERVER` 配置，加载器重载后刷新在线玩家列表。 |
+| NeoForge 26.3.0.100 及以上 | `config/multiyggdrasil-synced.toml`，世界目录中的 `syncedconfig` 同名文件优先 | 使用内嵌 AnvilLib Config 的 `SYNCED` 配置，加载器重载后刷新在线玩家列表。 |
+
+服务端只为本次通过 `hasJoined` 验证的玩家记录来源。标识取自配置节名，支持中文，请避免在节名中填写私密信息。标识保留自定义 Tab 名称和队伍样式，队伍变化会更新列表。玩家 UUID、登录名、头顶名称、存档和签名聊天正文保持原样。
+
+Authlib 10 接口接入、来源显示和客户端皮肤信任参考 [Jvluoyeah/MultiYggdrasil](https://github.com/Jvluoyeah/MultiYggdrasil/tree/160d78f9553acad800441defbda10a29c358e7c0)。Fabric、Forge 的服务端布尔配置移植自 [AnvilLib 的配置模块](https://github.com/Anvil-Dev/AnvilLib/tree/releases/26.3/module.config)，Copyright (c) 2024 Gugle，遵循 [MIT 许可证](LICENSE_AnvilLib)。
+
 ## 客户端外置皮肤
 
 观看者安装模组后，客户端会在原版未验证出可用纹理时检查本地 `config/multiyggdrasil.ini` 中的 `BLESSING_SKIN` 来源。新文件缺失时读取旧文件 `config/multi-yggdrasil.ini`；两者都缺失时使用内置的 LittleSkin 和 ElyBy。只配置 `OFFICIAL` 即可关闭外置纹理信任。修改后重启客户端。
@@ -34,8 +48,8 @@ MultiYggdrasil 是一个运行于 Forge | Fabric | NeoForge 的模组。
 
 一个模板：
 ```ini
-# 该配置路径位于 config/multi-yggdrasil.ini
-[SomeRandomMirror]                     # *名称，可随意设置，无影响
+# 该配置路径位于 config/multiyggdrasil.ini
+[SomeRandomMirror]                     # *来源名称，开启标识后对玩家可见
 type = OFFICIAL                        # *类型，目前支持“OFFICIAL”和“BLESSING_SKIN”
 authHost = https://a.random.mirror     # “OFFICIAL”类型的特定值，需求见下表
 accountsHost = https://a.random.mirror # “OFFICIAL”类型的特定值，需求见下表
@@ -63,6 +77,7 @@ ordinal = 2
 | 5.0.47        | 1.20.2        |    ❌     |      ✅       |      ✅      |      ✅       |      ❌       |
 | 6.0.52~6.0.58 | 1.20.3~1.21.8 |    ❌     |      ❌       |      ✅      |      ✅       |      ❌       |
 | 7.0.61~9.0.75 | 1.21.9~26.2   |    ❌     |      ❌       |      ✅      |      ✅       |      ✅       |
+| 10.0.77       | 26.3          |    ❌     |      ❌       |      ✅      |      ✅       |      ✅       |
 
 
 ## 版本支持情况
@@ -70,5 +85,5 @@ ordinal = 2
 |:--------------|:-----:|:------:|:--------:|
 | 1.14.4-       |   ❌   |   ❌    |    ❌     |
 | 1.14.4~1.19.4 |   ✅   |   ✅    |    ❌     |
-| 1.20.1~26.2   |   ✅   |   ✅    |    ✅     |
+| 1.20.1~26.3   |   ✅   |   ✅    |    ✅     |
 

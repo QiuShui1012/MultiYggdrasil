@@ -87,6 +87,35 @@ public class SessionLookupTest {
     }
 
     @Test
+    public void recordsOnlyVerifiedSessionsAndStripsClaimedSources() throws AuthenticationException {
+        String response = "{\"id\":\"" + id + "\",\"name\":\"example\",\"properties\":["
+            + "{\"name\":\"multiyggdrasil:login_source\",\"value\":\"fake\"},"
+            + "{\"name\":\"textures\",\"value\":\"original\",\"signature\":\"signed\"}]}";
+        respond("/failed/session/minecraft/hasJoined", 503, "{}");
+        respond("/second/", 200, response);
+        respond("/third/", 200, response);
+        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(source("failed"), source("second")));
+        var login = session.hasJoinedServer("example", "server", null);
+        assertNotNull(login);
+        var profile = login.profile();
+        assertEquals("second", AuthenticatedSource.name(profile));
+        assertEquals(id, profile.id());
+        assertEquals("example", profile.name());
+        assertEquals(1, profile.properties().size());
+        assertEquals("signed", profile.properties().get("textures").iterator().next().signature());
+
+        var other = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(source("third")));
+        var next = other.hasJoinedServer("example", "server", null);
+        assertNotNull(next);
+        assertEquals("third", AuthenticatedSource.name(next.profile()));
+        ProfileResult lookup = other.fetchProfile(id, true);
+        assertNotNull(lookup);
+        assertEquals(profile.properties(), lookup.profile().properties());
+        assertNull(AuthenticatedSource.name(lookup.profile()));
+        assertEquals("second", AuthenticatedSource.name(profile));
+    }
+
+    @Test
     public void rejectsSessionsWithoutAnId() throws AuthenticationException {
         respond("/first/", 204, "");
         respond("/second/", 200, "{}");

@@ -21,3 +21,10 @@ config="${mod_id}.mixins.json"
     versionRange="${minecraft_dependency}"
     ordering="AFTER"
     side="BOTH"
+
+[[dependencies."${mod_id}"]]
+    modId="anvillib_config"
+    type="required"
+    versionRange="[${anvil_config_version},3.0.0)"
+    ordering="AFTER"
+    side="BOTH"
