@@ -1,4 +1,4 @@
-name: MultiYggdrasil 五分支发布
+name: MultiYggdrasil 六分支发布
 on:
   workflow_dispatch:
     inputs:
@@ -86,7 +86,7 @@ jobs:
         if: steps.cache.outputs.built == 'false'
         with: { distribution: jetbrains, java-version: '21' }
       - uses: actions/setup-java@v5
-        if: steps.cache.outputs.built == 'false' && matrix.line == '7.x-9.x'
+        if: steps.cache.outputs.built == 'false' && (matrix.line == '7.x-9.x' || matrix.line == '10.x')
         with: { distribution: jetbrains, java-version: '25' }
       - uses: gradle/actions/setup-gradle@v6
         if: steps.cache.outputs.built == 'false'
