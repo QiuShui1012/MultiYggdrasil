@@ -30,11 +30,6 @@ pluginManagement {
             url = "https://jitpack.io"
         }
 
-        maven {
-            name = "Essential"
-            url = "https://repo.essential.gg/repository/maven-public"
-        }
-
         gradlePluginPortal()
     }
 
@@ -75,7 +70,3 @@ for (String version : versions) {
 }
 
 rootProject.name = "MultiYggdrasil"
-
-if (file("../QualiaIni").isDirectory()) {
-    includeBuild("../QualiaIni")
-}
