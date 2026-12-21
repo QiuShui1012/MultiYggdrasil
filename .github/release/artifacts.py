@@ -40,15 +40,16 @@ def game_versions(rule, catalog):
     return sorted(games, key=game_number)
 
 
-def modules(sha, catalog):
-    names = json.loads(contents("settings.json", sha))["versions"]
+def modules(sha, catalog, read=None):
+    read = read or contents
+    names = json.loads(read("settings.json", sha))["versions"]
     require(isinstance(names, list) and names and len(names) == len(set(names)), f"{sha} 缺少模块或模块重复")
     result = {}
     for name in names:
         match = re.fullmatch(MODULE, name)
         require(match, f"非法模块：{name!r}")
         game, loader = match.groups()
-        raw = contents(f"versions/{name}/gradle.properties", sha).decode()
+        raw = read(f"versions/{name}/gradle.properties", sha).decode()
         props = dict(row.split("=", 1) for row in raw.splitlines() if row.startswith(("action.", "dependencies.")))
         games = game_versions(props["dependencies.minecraft_dependency"], catalog)
         java = props["action.java_version"]
