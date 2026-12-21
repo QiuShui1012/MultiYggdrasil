@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -25,26 +26,48 @@ public final class MultiYggdrasilAuthService extends HttpDiscoveryService {
     private static final Logger LOGGER = LogUtils.getLogger();
     private final List<BaseYggdrasilSource> sources;
     private final ServicesKeySet servicesKeySet;
+    private final List<ServicesKeyInfo> textureKeys;
 
     public MultiYggdrasilAuthService(MinecraftServicesDiscoveryService discovery, List<BaseYggdrasilSource> sources) {
         super(discovery.getProxy());
-        this.sources = sources.stream().sorted().toList();
+        this.sources = sources.stream().filter(MultiYggdrasilAuthService::isUsable).sorted().toList();
         ServicesKeySet vanilla = discovery.getServicesKeySet();
-        List<ServicesKeyInfo> propertyKeys = loadPropertyKeys(this.sources);
-        // 皮肤站签发的纹理属性和玩家聊天证书使用不同的信任范围。
+        List<ServicesKeyInfo> propertyKeys = List.of(mojangKey());
         servicesKeySet = type -> type == ServicesKeyType.PROFILE_PROPERTY ? propertyKeys : vanilla.keys(type);
+        textureKeys = loadTextureKeys(this.sources);
     }
 
-    private static List<ServicesKeyInfo> loadPropertyKeys(List<BaseYggdrasilSource> sources) {
-        List<ServicesKeyInfo> keys = new ArrayList<>();
+    private static boolean isUsable(BaseYggdrasilSource source) {
+        for (String root : List.of(source.getSessionRoot(), source.getProfilesRoot())) {
+            try {
+                URI uri = URI.create(root);
+                if (uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null || uri.getPort() > 65535
+                    || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
+                    LOGGER.warn("Invalid service endpoint for {}", source.getName());
+                    return false;
+                }
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("Malformed service endpoint for {}", source.getName(), e);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static ServicesKeyInfo mojangKey() {
         try (InputStream in = MultiYggdrasilAuthService.class.getResourceAsStream("/yggdrasil_session_pubkey.der")) {
             if (in == null) {
                 throw new IllegalStateException("Missing bundled Mojang session key");
             }
-            keys.add(MinecraftServicesKeyInfo.parse(in.readAllBytes()));
+            return MinecraftServicesKeyInfo.parse(in.readAllBytes());
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read bundled Mojang session key", e);
         }
+    }
+
+    private static List<ServicesKeyInfo> loadTextureKeys(List<BaseYggdrasilSource> sources) {
+        List<ServicesKeyInfo> keys = new ArrayList<>();
         for (BaseYggdrasilSource source : sources) {
             if (source instanceof BlessingSkinYggdrasilSource blessing) {
                 try {
@@ -71,6 +94,6 @@ public final class MultiYggdrasilAuthService extends HttpDiscoveryService {
 
     @Override
     public SessionService createMinecraftSessionService() {
-        return new MultiYggdrasilMcSessionService(getProxy(), servicesKeySet, sources);
+        return new MultiYggdrasilMcSessionService(getProxy(), servicesKeySet, textureKeys, sources);
     }
 }

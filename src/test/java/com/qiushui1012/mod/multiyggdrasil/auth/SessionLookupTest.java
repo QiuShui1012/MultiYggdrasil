@@ -3,8 +3,12 @@ package com.qiushui1012.mod.multiyggdrasil.auth;
 import com.mojang.authlib.ProfileLookupCallback;
 import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
-import com.mojang.authlib.services.ProfileResult;
+import com.mojang.authlib.minecraft.InsecurePublicKeyException;
+import com.mojang.authlib.minecraft.MinecraftProfileTextures;
+import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.services.MinecraftServicesDiscoveryService;
+import com.mojang.authlib.services.MinecraftServicesKeyInfo;
+import com.mojang.authlib.services.ProfileResult;
 import com.mojang.authlib.services.ServicesKeySet;
 import com.mojang.authlib.services.ServicesKeyType;
 import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
@@ -18,7 +22,11 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -52,7 +61,7 @@ public class SessionLookupTest {
     }
 
     private MultiYggdrasilMcSessionService sessions() {
-        return new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(source("first"), source("second")));
+        return new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("first"), source("second")));
     }
 
     private AtomicInteger respond(String path, int status, String body) {
@@ -77,7 +86,7 @@ public class SessionLookupTest {
         respond("/failed/session/minecraft/hasJoined", 503, "{}");
         respond("/valid/session/minecraft/hasJoined", 200, "{\"id\":\"" + id + "\"}");
         AtomicInteger unused = respond("/unused/", 204, "");
-        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(
+        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(
             source("empty"), source("incomplete"), source("failed"), source("valid"), source("unused")
         ));
         ProfileResult result = session.hasJoinedServer("example", "server", null);
@@ -94,7 +103,7 @@ public class SessionLookupTest {
         respond("/failed/session/minecraft/hasJoined", 503, "{}");
         respond("/second/", 200, response);
         respond("/third/", 200, response);
-        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(source("failed"), source("second")));
+        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("failed"), source("second")));
         var login = session.hasJoinedServer("example", "server", null);
         assertNotNull(login);
         var profile = login.profile();
@@ -104,7 +113,7 @@ public class SessionLookupTest {
         assertEquals(1, profile.properties().size());
         assertEquals("signed", profile.properties().get("textures").iterator().next().signature());
 
-        var other = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(source("third")));
+        var other = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("third")));
         var next = other.hasJoinedServer("example", "server", null);
         assertNotNull(next);
         assertEquals("third", AuthenticatedSource.name(next.profile()));
@@ -139,6 +148,43 @@ public class SessionLookupTest {
     }
 
     @Test
+    public void neverForwardsJoinToARedirectTarget() throws AuthenticationException {
+        server.createContext("/first/session/minecraft/join", exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Location", host + "/redirect");
+                exchange.sendResponseHeaders(307, -1);
+            }
+        });
+        AtomicInteger redirect = respond("/redirect", 204, "");
+        AtomicInteger second = respond("/second/session/minecraft/join", 204, "");
+        sessions().joinServer(id, "example", "server");
+        assertEquals(0, redirect.get());
+        assertEquals(1, second.get());
+    }
+
+    @Test
+    public void ignoresInvalidSourcesBeforeSessionAndNameLookup() throws AuthenticationException {
+        var invalid = new OfficialYggdrasilSource("foo", "file:///example", host, "bad host", 0);
+        var service = new MultiYggdrasilAuthService(MinecraftServicesDiscoveryService.createOffline(Proxy.NO_PROXY),
+            List.of(invalid, source("second")));
+        respond("/second/", 200, "{\"id\":\"" + id + "\",\"name\":\"example\"}");
+        var login = service.createMinecraftSessionService().hasJoinedServer("example", "server", null);
+        assertNotNull(login);
+        assertEquals("second", AuthenticatedSource.name(login.profile()));
+        assertEquals(id, service.createProfileRepository().findProfileByName("example").orElseThrow().id());
+    }
+
+    @Test
+    public void rejectsMalformedTextureEntriesWithoutDiscardingTheSession() {
+        var sessions = sessions();
+        for (String skin : List.of("null", "{}", "{\"url\":\"https://[\"}")) {
+            String json = "{\"textures\":{\"SKIN\":" + skin + "}}";
+            String value = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+            assertSame(MinecraftProfileTextures.EMPTY, sessions.unpackTextures(new Property("textures", value)));
+        }
+    }
+
+    @Test
     public void joinFailsIfEverySourceRejectsIt() {
         respond("/first/", 403, "{}");
         AtomicInteger second = respond("/second/", 403, "{}");
@@ -152,7 +198,7 @@ public class SessionLookupTest {
         respond("/failed" + path, 503, "{}");
         respond("/other" + path, 200, "{\"id\":\"" + UUID.randomUUID() + "\",\"name\":\"foo\",\"properties\":[]}");
         respond("/valid" + path, 200, "{\"id\":\"" + id + "\",\"name\":\"bar\",\"properties\":[]}");
-        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(source("failed"), source("other"), source("valid")));
+        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(), List.of(source("failed"), source("other"), source("valid")));
         ProfileResult result = session.fetchProfile(id, true);
         assertNotNull(result);
         assertEquals(id, result.profile().id());
@@ -185,6 +231,20 @@ public class SessionLookupTest {
         respond("/second/", 200, "{\"id\":\"" + id + "\",\"name\":\"example\"}");
         var repo = new MultiYggdrasilGameProfileRepo(Proxy.NO_PROXY, List.of(source("first"), source("second")));
         assertEquals(id, repo.findProfileByName("example").orElseThrow().id());
+    }
+
+    @Test
+    public void restrictsExternalKeysToTextures() throws GeneralSecurityException {
+        var pair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        var key = MinecraftServicesKeyInfo.parse(pair.getPublic().getEncoded());
+        var session = new MultiYggdrasilMcSessionService(Proxy.NO_PROXY, ServicesKeySet.EMPTY, List.of(key), List.of());
+        Signature signer = Signature.getInstance("SHA1withRSA");
+        signer.initSign(pair.getPrivate());
+        signer.update("example".getBytes(StandardCharsets.UTF_8));
+        String signature = Base64.getEncoder().encodeToString(signer.sign());
+        assertEquals("example", session.getSecurePropertyValue(new Property("textures", "example", signature)));
+        assertThrows(InsecurePublicKeyException.InvalidException.class,
+            () -> session.getSecurePropertyValue(new Property("foo", "example", signature)));
     }
 
     @Test

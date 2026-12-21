@@ -9,13 +9,11 @@ import com.qiushui1012.mod.multiyggdrasil.config.YggdrasilConfig;
 import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.util.ParseUtil;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.IDN;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -36,8 +34,7 @@ import java.util.Set;
 
 /** 每个客户端信任源的签名公钥和纹理域名必须来自同一份本地指定的 HTTPS 元数据。 */
 final class TextureAuthority {
-    private static final Logger LOGGER = LogManager.getLogger(TextureAuthority.class);
-    private static final int MAX_METADATA_BYTES = 1024 * 1024;
+    private static final Logger LOGGER = LoggerFactory.getLogger(TextureAuthority.class);
     private final PublicKey key;
     private final Set<String> domains;
 
@@ -81,7 +78,7 @@ final class TextureAuthority {
         return false;
     }
 
-    private boolean allows(String url) {
+    private boolean allows(@Nullable String url) {
         if (url == null) {
             return false;
         }
@@ -118,8 +115,8 @@ final class TextureAuthority {
         // 配置损坏时禁止扩大信任范围；仅在两个文件都不存在时采用内置来源。
         if (Files.notExists(selected, LinkOption.NOFOLLOW_LINKS)) {
             for (BaseYggdrasilSource source : YggdrasilConfig.DEFAULT.sources()) {
-                if (source instanceof BlessingSkinYggdrasilSource) {
-                    roots.add(URI.create(((BlessingSkinYggdrasilSource) source).getApiRoot()));
+                if (source instanceof BlessingSkinYggdrasilSource blessing) {
+                    roots.add(URI.create(blessing.getApiRoot()));
                 }
             }
             return roots;
@@ -158,43 +155,12 @@ final class TextureAuthority {
         List<TextureAuthority> sources = new ArrayList<>();
         for (URI root : roots) {
             try {
-                sources.add(fetch(root));
+                sources.add(fromMetadata(ParseUtil.readMetadata(root)));
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("Cannot load texture authority {}", root.getHost(), e);
             }
         }
-        return sources;
-    }
-
-    private static TextureAuthority fetch(URI root) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) root.toURL().openConnection();
-        connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(5000);
-        connection.setReadTimeout(5000);
-        connection.setRequestProperty("Accept", "application/json");
-        try {
-            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                throw new IOException("Texture authority returned HTTP " + connection.getResponseCode());
-            }
-            try (InputStream in = connection.getInputStream()) {
-                ByteArrayOutputStream body = new ByteArrayOutputStream();
-                byte[] buffer = new byte[8192];
-                int count;
-                while ((count = in.read(buffer)) != -1) {
-                    if (body.size() + count > MAX_METADATA_BYTES) {
-                        throw new IOException("Texture authority metadata exceeds size limit");
-                    }
-                    body.write(buffer, 0, count);
-                }
-                JsonObject metadata = ParseUtil.GSON.fromJson(body.toString("UTF-8"), JsonObject.class);
-                if (metadata == null) {
-                    throw new IOException("Empty texture authority metadata");
-                }
-                return fromMetadata(metadata);
-            }
-        } finally {
-            connection.disconnect();
-        }
+        return List.copyOf(sources);
     }
 
     static TextureAuthority fromMetadata(JsonObject metadata) {

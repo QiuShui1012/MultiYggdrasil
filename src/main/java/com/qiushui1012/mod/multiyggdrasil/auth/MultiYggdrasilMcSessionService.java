@@ -13,6 +13,7 @@ import com.mojang.authlib.SignatureState;
 import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
 import com.mojang.authlib.exceptions.MinecraftClientException;
+import com.mojang.authlib.exceptions.MinecraftClientHttpException;
 import com.mojang.authlib.minecraft.InsecurePublicKeyException;
 import com.mojang.authlib.minecraft.MinecraftProfileTexture;
 import com.mojang.authlib.minecraft.MinecraftProfileTextures;
@@ -22,9 +23,11 @@ import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.properties.PropertyMap;
 import com.mojang.authlib.services.ProfileActionType;
 import com.mojang.authlib.services.ProfileResult;
+import com.mojang.authlib.services.ServicesKeyInfo;
 import com.mojang.authlib.services.ServicesKeySet;
 import com.mojang.authlib.services.ServicesKeyType;
 import com.mojang.authlib.services.request.JoinMinecraftServerRequest;
+import com.mojang.authlib.services.response.ErrorResponse;
 import com.mojang.authlib.services.response.HasJoinedMinecraftServerResponse;
 import com.mojang.authlib.services.response.MinecraftProfilePropertiesResponse;
 import com.mojang.authlib.services.response.MinecraftTexturesPayload;
@@ -36,6 +39,10 @@ import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.Proxy;
 import java.net.URL;
@@ -56,7 +63,9 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
 
     private final List<BaseYggdrasilSource> sources;
     private final MinecraftClient client;
+    private final Proxy proxy;
     private final ServicesKeySet servicesKeySet;
+    private final List<ServicesKeyInfo> textureKeys;
     private final Gson gson = new GsonBuilder().registerTypeAdapter(UUID.class, new UUIDTypeAdapter()).create();
     private final LoadingCache<UUID, Optional<ProfileResult>> insecureProfiles = CacheBuilder
         .newBuilder()
@@ -68,9 +77,13 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
             }
         });
 
-    MultiYggdrasilMcSessionService(Proxy proxy, ServicesKeySet servicesKeySet, List<BaseYggdrasilSource> sources) {
+    MultiYggdrasilMcSessionService(
+        Proxy proxy, ServicesKeySet servicesKeySet, List<ServicesKeyInfo> textureKeys, List<BaseYggdrasilSource> sources
+    ) {
+        this.proxy = proxy;
         client = MinecraftClient.unauthenticated(proxy);
         this.servicesKeySet = servicesKeySet;
+        this.textureKeys = List.copyOf(textureKeys);
         this.sources = List.copyOf(sources);
     }
 
@@ -85,19 +98,50 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
         final String serverId
     ) throws AuthenticationException {
         final JoinMinecraftServerRequest request = new JoinMinecraftServerRequest(authenticationToken, profileId, serverId);
+        byte[] body = gson.toJson(request).getBytes(StandardCharsets.UTF_8);
         @Nullable AuthenticationException lastFailure = null;
         for (BaseYggdrasilSource source : sources) {
             try {
-                client.post(endpoint(source, "join"), request, Void.class);
+                postJoin(endpoint(source, "join"), body);
                 return;
             } catch (MinecraftClientException e) {
                 lastFailure = e.toAuthenticationException();
+            } catch (IOException | JsonParseException e) {
+                lastFailure = new AuthenticationUnavailableException("Join failed at " + source.getName(), e);
             }
         }
         if (lastFailure != null) {
             throw lastFailure;
         }
         throw new AuthenticationUnavailableException("No session servers configured");
+    }
+
+    // Authlib 默认跟随重定向，携带令牌的请求只能发往配置中列出的地址。
+    private void postJoin(URL url, byte[] body) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection(proxy);
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(MinecraftClient.CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(MinecraftClient.READ_TIMEOUT_MS);
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setDoOutput(true);
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(body);
+            }
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                try (@Nullable InputStream error = connection.getErrorStream()) {
+                    if (error == null) {
+                        throw new MinecraftClientHttpException(status);
+                    }
+                    String message = new String(error.readNBytes(65536), StandardCharsets.UTF_8);
+                    throw new MinecraftClientHttpException(status, gson.fromJson(message, ErrorResponse.class));
+                }
+            }
+        } finally {
+            connection.disconnect();
+        }
     }
 
     @Nullable
@@ -121,7 +165,7 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
         for (BaseYggdrasilSource source : sources) {
             try {
                 URL url = HttpDiscoveryService.concatenateURL(endpoint(source, "hasJoined"), query);
-                HasJoinedMinecraftServerResponse response = client.get(url, HasJoinedMinecraftServerResponse.class);
+                @Nullable HasJoinedMinecraftServerResponse response = client.get(url, HasJoinedMinecraftServerResponse.class);
                 if (response != null && response.id() != null) {
                     ProfileResult login = profileResult(response.id(), profileName, response.properties(), response.profileActions());
                     AuthenticatedSource.record(login.profile(), source.getName());
@@ -153,7 +197,7 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
         final String value = packedTextures.value();
         final SignatureState signatureState = getPropertySignatureState(packedTextures);
 
-        final MinecraftTexturesPayload result;
+        final @Nullable MinecraftTexturesPayload result;
         try {
             final String json = new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
             result = gson.fromJson(json, MinecraftTexturesPayload.class);
@@ -168,9 +212,8 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
 
         final Map<MinecraftProfileTexture.Type, MinecraftProfileTexture> textures = result.textures();
         for (final Map.Entry<MinecraftProfileTexture.Type, MinecraftProfileTexture> entry : textures.entrySet()) {
-            final String url = entry.getValue().getUrl();
-            if (!TextureUrlChecker.isAllowedTextureDomain(url)) {
-                LOGGER.error("Textures payload contains blocked domain: {}", url);
+            if (entry.getKey() == null || entry.getValue() == null || !TextureUrlChecker.isAllowedTextureDomain(entry.getValue().getUrl())) {
+                LOGGER.warn("Textures payload contains an invalid or blocked texture");
                 return MinecraftProfileTextures.EMPTY;
             }
         }
@@ -208,10 +251,14 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
         if (!property.hasSignature()) {
             return SignatureState.UNSIGNED;
         }
-        if (servicesKeySet.keys(ServicesKeyType.PROFILE_PROPERTY).stream().noneMatch(key -> key.validateProperty(property))) {
-            return SignatureState.INVALID;
+        if (servicesKeySet.keys(ServicesKeyType.PROFILE_PROPERTY).stream().anyMatch(key -> key.validateProperty(property))) {
+            return SignatureState.SIGNED;
         }
-        return SignatureState.SIGNED;
+        // 皮肤站的公钥只证明纹理来源，不能作为玩家证书或其他档案属性的信任依据。
+        if ("textures".equals(property.name()) && textureKeys.stream().anyMatch(key -> key.validateProperty(property))) {
+            return SignatureState.SIGNED;
+        }
+        return SignatureState.INVALID;
     }
 
     @Nullable
@@ -220,7 +267,7 @@ public final class MultiYggdrasilMcSessionService implements SessionService {
         for (BaseYggdrasilSource source : sources) {
             try {
                 URL url = endpoint(source, path);
-                MinecraftProfilePropertiesResponse response = client.get(url, MinecraftProfilePropertiesResponse.class);
+                @Nullable MinecraftProfilePropertiesResponse response = client.get(url, MinecraftProfilePropertiesResponse.class);
                 if (response == null || !profileId.equals(response.id()) || response.name() == null || response.name().isBlank()) {
                     continue;
                 }

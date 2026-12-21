@@ -1,5 +1,7 @@
 package com.qiushui1012.mod.multiyggdrasil.auth;
 
+import org.jspecify.annotations.Nullable;
+
 import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -19,13 +21,15 @@ public class TextureUrlChecker {
         "feedback.minecraft.net"
     );
 
-    public static boolean isAllowedTextureDomain(final String url) {
+    public static boolean isAllowedTextureDomain(final @Nullable String url) {
+        if (url == null) {
+            return false;
+        }
         final URI uri;
-
         try {
             uri = new URI(url).normalize();
-        } catch (final URISyntaxException ignored) {
-            throw new IllegalArgumentException("Invalid URL '" + url + "'");
+        } catch (URISyntaxException e) {
+            return false;
         }
 
         final String scheme = uri.getScheme();

@@ -12,6 +12,7 @@ import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.services.response.MinecraftTexturesPayload;
 import com.mojang.logging.LogUtils;
 import com.mojang.util.UUIDTypeAdapter;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.nio.charset.StandardCharsets;
@@ -33,6 +34,10 @@ public final class ClientTextureTrust {
         MinecraftProfileTextures vanilla;
         try {
             vanilla = original.unpackTextures(property);
+        } catch (JsonParseException | IllegalArgumentException | NullPointerException e) {
+            // 原版解包器直接读取纹理条目的 URL，损坏的条目可能在额外验签前触发异常。
+            LOGGER.debug("Vanilla decoder rejected malformed texture data", e);
+            return MinecraftProfileTextures.EMPTY;
         } catch (MinecraftClientException e) {
             LOGGER.debug("Vanilla texture discovery unavailable", e);
             vanilla = MinecraftProfileTextures.EMPTY;
@@ -45,13 +50,13 @@ public final class ClientTextureTrust {
         if (vanilla.signatureState() == SignatureState.SIGNED && !vanilla.equals(MinecraftProfileTextures.EMPTY)) {
             return vanilla;
         }
-        String signature = property.signature();
+        @Nullable String signature = property.signature();
         if (!"textures".equals(property.name()) || signature == null || signature.isEmpty()) {
             return vanilla;
         }
         try {
             String json = new String(Base64.getDecoder().decode(property.value()), StandardCharsets.UTF_8);
-            MinecraftTexturesPayload payload = GSON.fromJson(json, MinecraftTexturesPayload.class);
+            @Nullable MinecraftTexturesPayload payload = GSON.fromJson(json, MinecraftTexturesPayload.class);
             if (payload == null || payload.textures() == null || payload.textures().isEmpty()) {
                 return vanilla;
             }

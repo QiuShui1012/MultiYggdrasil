@@ -24,34 +24,33 @@ package com.qiushui1012.mod.multiyggdrasil.util;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
-import com.google.gson.JsonElement;
-import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
+import com.mojang.logging.LogUtils;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.Optional;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class ParseUtil {
-    public static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson GSON = new GsonBuilder().create();
 
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final int MAX_ATTEMPTS = 5;
+    private static final int MAX_METADATA_BYTES = 1024 * 1024;
 
     public static String removeNewLines(String input) {
         return input.replace("\n", "")
@@ -63,7 +62,9 @@ public class ParseUtil {
 
     public static byte[] decodePEMPublicKey(String pem) throws IllegalArgumentException {
         pem = removeNewLines(pem);
-        if (!pem.startsWith(PUBLIC_KEY_HEADER) || !pem.endsWith(PUBLIC_KEY_END)) throw new IllegalArgumentException("Bad key format");
+        if (!pem.startsWith(PUBLIC_KEY_HEADER) || !pem.endsWith(PUBLIC_KEY_END)) {
+            throw new IllegalArgumentException("Bad key format");
+        }
         return Base64.getDecoder().decode(pem.substring(PUBLIC_KEY_HEADER.length(), pem.length() - PUBLIC_KEY_END.length()));
     }
 
@@ -79,62 +80,51 @@ public class ParseUtil {
         }
     }
 
-    public static byte[] asBytes(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        transfer(in, out);
-        return out.toByteArray();
-    }
-
-    public static void transfer(InputStream from, OutputStream to) throws IOException {
-        byte[] buf = new byte[8192];
-        int read;
-        while ((read = from.read(buf)) != -1) {
-            to.write(buf, 0, read);
-        }
-    }
-
-    public static String asString(byte[] bytes) {
-        return new String(bytes, UTF_8);
-    }
-
     public static Optional<PublicKey> getPublicKey(String url) {
-        MultiYggdrasil.LOGGER.info("Public Key URL: {}", url);
-
-        Throwable lastFailure = null;
-        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            HttpClient client = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
+        URI root = URI.create(url);
+        for (int attempt = 1; ; attempt++) {
             try {
-                HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .timeout(Duration.ofSeconds(20))
-                    .GET()
-                    .build();
-
-                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-                JsonObject metadata = GSON.fromJson(response.body(), JsonObject.class);
-                if (metadata == null) {
-                    throw new IllegalStateException("Empty metadata document from " + url);
-                }
-                return parseMetadataPublicKey(metadata);
-            } catch (JsonParseException | IllegalArgumentException e) {
-                MultiYggdrasil.LOGGER.error("Failed to read metadata from {}", url, e);
-                throw new IllegalStateException(e);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Interrupted fetching metadata from " + url, e);
+                return parseMetadataPublicKey(readMetadata(root));
+            } catch (JsonParseException e) {
+                throw new IllegalStateException("Malformed metadata from " + url, e);
             } catch (IOException e) {
-                lastFailure = e;
-                MultiYggdrasil.LOGGER.warn("Failed to fetch metadata from {}. Retrying... ({}/{})", url, attempt, MAX_ATTEMPTS);
-            } finally {
-                client.close();
+                if (attempt >= MAX_ATTEMPTS) {
+                    throw new UncheckedIOException("Cannot load metadata from " + url, e);
+                }
+                LOGGER.warn("Failed to fetch metadata from {} ({}/{}); retrying", url, attempt, MAX_ATTEMPTS, e);
             }
         }
+    }
 
-        MultiYggdrasil.LOGGER.error("Failed to fetch metadata from {} after {} attempts.", url, MAX_ATTEMPTS, lastFailure);
-        throw new IllegalStateException(lastFailure);
+    /** 公钥和允许的纹理域名须由指定站点发布，禁止重定向到其他信任源。 */
+    public static JsonObject readMetadata(URI root) throws IOException {
+        if (!"https".equalsIgnoreCase(root.getScheme()) || root.getHost() == null || root.getRawUserInfo() != null) {
+            throw new IllegalArgumentException("Expected an HTTPS texture authority");
+        }
+        HttpURLConnection connection = (HttpURLConnection) root.toURL().openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        connection.setRequestProperty("Accept", "application/json");
+        try {
+            int status = connection.getResponseCode();
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw new IllegalStateException("Texture authority returned HTTP " + status);
+            }
+            try (InputStream in = connection.getInputStream()) {
+                byte[] bytes = in.readNBytes(MAX_METADATA_BYTES + 1);
+                if (bytes.length > MAX_METADATA_BYTES) {
+                    throw new IllegalStateException("Texture authority metadata exceeds size limit");
+                }
+                @Nullable JsonObject metadata = GSON.fromJson(new String(bytes, UTF_8), JsonObject.class);
+                if (metadata == null) {
+                    throw new IllegalStateException("Empty texture authority metadata");
+                }
+                return metadata;
+            }
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /** 两种元数据字段都存在时优先使用规范字段，禁止在其格式错误时切换公钥。 */

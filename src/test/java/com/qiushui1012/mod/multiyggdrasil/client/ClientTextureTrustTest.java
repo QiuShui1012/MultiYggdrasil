@@ -4,8 +4,10 @@ import com.mojang.authlib.SignatureState;
 import com.mojang.authlib.minecraft.MinecraftProfileTexture;
 import com.mojang.authlib.minecraft.MinecraftProfileTextures;
 import com.mojang.authlib.properties.Property;
+import com.mojang.authlib.services.MinecraftServicesDiscoveryService;
 import org.junit.Test;
 
+import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
@@ -41,6 +43,15 @@ public class ClientTextureTrustTest {
         String changed = Base64.getEncoder().encodeToString(json.replace("/b", "/foo").getBytes(StandardCharsets.UTF_8));
         assertSame(MinecraftProfileTextures.EMPTY, ClientTextureTrust.resolve(MinecraftProfileTextures.EMPTY,
             new Property("textures", changed, property.signature()), () -> List.of(source)));
+    }
+
+    @Test
+    public void handlesInvalidEntriesInTheOriginalDecoder() {
+        var session = MinecraftServicesDiscoveryService.createOffline(Proxy.NO_PROXY)
+            .createMinecraftSessionService();
+        String json = "{\"textures\":{\"SKIN\":null}}";
+        String value = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+        assertSame(MinecraftProfileTextures.EMPTY, ClientTextureTrust.unpackTextures(session, new Property("textures", value)));
     }
 
     @Test
