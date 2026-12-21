@@ -121,6 +121,19 @@ jobs:
           distribution: zulu
           java-version: ${{ matrix.java }}
 
+      - name: 调整旧版 Forge 启动环境
+        if: matrix.module == '1.16.3-forge' || matrix.module == '1.19.2-forge' || matrix.module == '1.16.5-forge'
+        shell: bash
+        run: |
+          if [[ "${{ matrix.module }}" == '1.16.5-forge' ]]; then
+            echo 'JAVA_TOOL_OPTIONS=--add-exports=java.base/sun.security.util=ALL-UNNAMED' >> "$GITHUB_ENV"
+          else
+            real_java="$(command -v java)"
+            printf '%s\n' '#!/usr/bin/env bash' 'if [[ "$*" == *"-jar forge-"* ]]; then' '  rm -f config/fml.toml' 'fi' "exec \"$real_java\" \"\$@\"" > "$RUNNER_TEMP/java"
+            chmod +x "$RUNNER_TEMP/java"
+            echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          fi
+
       - name: Test dedicated server startup and shutdown
         uses: Anvil-Dev/dedicated-server-launch-test@2b5a1809b9d57523673eed3a92f3f58cabd72c0b
         with:
