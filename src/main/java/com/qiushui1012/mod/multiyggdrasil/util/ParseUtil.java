@@ -134,7 +134,8 @@ public class ParseUtil {
         throw new IllegalStateException(lastFailure);
     }
 
-    static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
+    /** 客户端和服务端按同一规则读取签名公钥，优先采用规范字段，避免错误密钥被另一个字段覆盖。 */
+    public static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
         String field = metadata.has("signaturePublickey") ? "signaturePublickey" : "signaturePublicKey";
         if (!metadata.has(field)) {
             return Optional.empty();
