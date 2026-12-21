@@ -77,6 +77,8 @@ dependencies {
     shadowing "com.qiushui1012.lib:qualia-ini:1.0.0"
     implementation "com.qiushui1012.lib:qualia-ini:1.0.0"
 
+    testImplementation "junit:junit:4.13.2"
+
     // Development environment
     minecraft("com.mojang:minecraft:${project.property("dependencies.minecraft_version")}")
     mappings loom.officialMojangMappings()
