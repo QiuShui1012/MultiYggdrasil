@@ -104,6 +104,9 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
                         request,
                         ProfileSearchResultsResponse.class
                     );
+                    if (response == null) {
+                        break;
+                    }
                     failCount = 0;
 
                     LOGGER.debug(
@@ -113,7 +116,9 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
                     );
 
                     for (NameAndId profile : response.profiles()) {
-                        results.put(profile.name().toLowerCase(), profile);
+                        if (profile != null && profile.id() != null && profile.name() != null) {
+                            results.put(profile.name().toLowerCase(), profile);
+                        }
                     }
 
                     try {
@@ -156,11 +161,15 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
     public Optional<NameAndId> findProfileByName(final String name) {
         for (String nameLookupUrl : this.nameLookupUrls) {
             try {
-                return Optional.ofNullable(client.get(
+                NameAndId profile = client.get(
                     HttpAuthenticationService.constantURL(nameLookupUrl + name.toLowerCase(Locale.ROOT)),
                     NameAndId.class
-                ));
-            } catch (final MinecraftClientException ignored) {
+                );
+                if (profile != null && profile.id() != null && name.equalsIgnoreCase(profile.name())) {
+                    return Optional.of(profile);
+                }
+            } catch (MinecraftClientException | IllegalArgumentException e) {
+                LOGGER.debug("Couldn't look up {} at {}", name, nameLookupUrl, e);
             }
         }
         LOGGER.warn("Couldn't find profile with name: {}", name);

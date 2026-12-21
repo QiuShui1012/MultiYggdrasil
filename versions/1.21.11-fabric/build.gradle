@@ -101,6 +101,10 @@ dependencies {
     }
 }
 
+tasks.named("test") {
+    workingDir = layout.buildDirectory.get().asFile
+}
+
 sourceSets {
     if (fabricLike) {
         testmod {
