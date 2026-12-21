@@ -1,69 +1,76 @@
 package com.qiushui1012.mod.multiyggdrasil.auth;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.Lists;
-import com.mojang.authlib.Environment;
-import com.mojang.authlib.EnvironmentParser;
 import com.mojang.authlib.GameProfileRepository;
-import com.mojang.authlib.minecraft.MinecraftSessionService;
-import com.mojang.authlib.minecraft.UserApiService;
-import com.mojang.authlib.yggdrasil.ServicesKeySet;
-import com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService;
-import com.mojang.authlib.yggdrasil.YggdrasilEnvironment;
-import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
-import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
-import lombok.Getter;
-
-import java.net.Proxy;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-
+import com.mojang.authlib.HttpDiscoveryService;
+import com.mojang.authlib.minecraft.SessionService;
+import com.mojang.authlib.services.MinecraftServicesDiscoveryService;
+import com.mojang.authlib.services.MinecraftServicesKeyInfo;
+import com.mojang.authlib.services.ServicesKeyInfo;
+import com.mojang.authlib.services.ServicesKeySet;
+import com.mojang.authlib.services.ServicesKeyType;
 import com.mojang.logging.LogUtils;
+import com.qiushui1012.mod.multiyggdrasil.source.BaseYggdrasilSource;
+import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
+import com.qiushui1012.mod.multiyggdrasil.util.ParseUtil;
 import org.slf4j.Logger;
 
-public class MultiYggdrasilAuthService extends YggdrasilAuthenticationService {
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.List;
+
+/** 将配置的认证源接入 Authlib 10 的会话与档案服务，保留原版玩家证书验证。 */
+public final class MultiYggdrasilAuthService extends HttpDiscoveryService {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private final List<BaseYggdrasilSource> sources;
+    private final ServicesKeySet servicesKeySet;
 
-    private final List<Environment> environments;
-    @Getter
-    private final ServicesKeySet servicesKeySet = x -> List.of(new MultiYggdrasilServicesKeyInfo());
-
-    public MultiYggdrasilAuthService(final Proxy proxy) {
-        this(proxy, determineEnvironment());
+    public MultiYggdrasilAuthService(MinecraftServicesDiscoveryService discovery, List<BaseYggdrasilSource> sources) {
+        super(discovery.getProxy());
+        this.sources = sources.stream().sorted().toList();
+        ServicesKeySet vanilla = discovery.getServicesKeySet();
+        List<ServicesKeyInfo> propertyKeys = loadPropertyKeys(this.sources);
+        // 皮肤站签发的纹理属性和玩家聊天证书使用不同的信任范围。
+        servicesKeySet = type -> type == ServicesKeyType.PROFILE_PROPERTY ? propertyKeys : vanilla.keys(type);
     }
 
-    private MultiYggdrasilAuthService(final Proxy proxy, List<Environment> environments) {
-        super(proxy);
-        this.environments = environments;
-        LOGGER.info("Environments: {}", environments);
-    }
-
-    private static List<Environment> determineEnvironment() {
-        List<BaseYggdrasilSource> envs = MultiYggdrasil.SERVERS_CONFIG.sources();
-        if (envs.isEmpty()) return Lists.newArrayList(
-            EnvironmentParser.getEnvironmentFromProperties().orElse(YggdrasilEnvironment.PROD.getEnvironment())
-        );
-        Collections.sort(envs);
-        List<Environment> result = new ArrayList<>();
-        for (BaseYggdrasilSource source : envs) {
-            result.add(source.toEnvironment());
+    private static List<ServicesKeyInfo> loadPropertyKeys(List<BaseYggdrasilSource> sources) {
+        List<ServicesKeyInfo> keys = new ArrayList<>();
+        try (InputStream in = MultiYggdrasilAuthService.class.getResourceAsStream("/yggdrasil_session_pubkey.der")) {
+            if (in == null) {
+                throw new IllegalStateException("Missing bundled Mojang session key");
+            }
+            keys.add(MinecraftServicesKeyInfo.parse(in.readAllBytes()));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read bundled Mojang session key", e);
         }
-        return ImmutableList.copyOf(result);
+        for (BaseYggdrasilSource source : sources) {
+            if (source instanceof BlessingSkinYggdrasilSource blessing) {
+                try {
+                    ParseUtil.getPublicKey(blessing.getApiRoot()).ifPresentOrElse(
+                        key -> keys.add(MinecraftServicesKeyInfo.parse(key.getEncoded())),
+                        () -> LOGGER.warn("Missing texture key for {}", source.getName())
+                    );
+                } catch (IllegalStateException | IllegalArgumentException | UncheckedIOException e) {
+                    LOGGER.warn("Cannot load texture key for {}", source.getName(), e);
+                }
+            }
+        }
+        return List.copyOf(keys);
+    }
+
+    public ServicesKeySet getServicesKeySet() {
+        return servicesKeySet;
     }
 
     @Override
     public GameProfileRepository createProfileRepository() {
-        return new MultiYggdrasilGameProfileRepo(this.getProxy(), environments);
+        return new MultiYggdrasilGameProfileRepo(getProxy(), sources);
     }
 
     @Override
-    public MinecraftSessionService createMinecraftSessionService() {
-        return new MultiYggdrasilMcSessionService(this, environments);
-    }
-
-    @Override
-    public UserApiService createUserApiService(final String accessToken) {
-        return UserApiService.OFFLINE;
+    public SessionService createMinecraftSessionService() {
+        return new MultiYggdrasilMcSessionService(getProxy(), servicesKeySet, sources);
     }
 }

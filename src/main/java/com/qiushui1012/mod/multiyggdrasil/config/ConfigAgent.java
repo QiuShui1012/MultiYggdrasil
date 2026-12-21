@@ -1,6 +1,5 @@
 package com.qiushui1012.mod.multiyggdrasil.config;
 
-import com.mojang.authlib.yggdrasil.YggdrasilEnvironment;
 import com.qiushui1012.lib.qualia.ini.Ini;
 import com.qiushui1012.lib.qualia.ini.IniSection;
 import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
@@ -9,19 +8,16 @@ import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.OfficialYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.YggdrasilSourceType;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
-
-import com.qiushui1012.mod.multiyggdrasil.auth.MultiYggdrasilServicesKeyInfo;
-import com.qiushui1012.mod.multiyggdrasil.util.ParseUtil;
 
 //#if FABRIC
 import net.fabricmc.loader.api.FabricLoader;
@@ -105,18 +101,15 @@ public class ConfigAgent {
             ini = Ini.parse(configPath);
         } catch (IOException | IllegalArgumentException e) {
             MultiYggdrasil.LOGGER.warn("Cannot load config {}. Use default config.", configPath, e);
-            for (BaseYggdrasilSource source : YggdrasilConfig.DEFAULT.sources()) {
-                if (source instanceof BlessingSkinYggdrasilSource blessing) {
-                    ConfigAgent.addPublicKey(blessing.getName(), blessing.getApiRoot());
-                }
-            }
             return YggdrasilConfig.DEFAULT;
         }
 
         List<BaseYggdrasilSource> sources = new ArrayList<>();
         for (String name : ini.names()) {
             IniSection config = ini.section(name);
-            if (name.contains(".")) MultiYggdrasil.LOGGER.warn("Yggdrasil source key should not contains '.', got {}", name);
+            if (name.contains(".")) {
+                MultiYggdrasil.LOGGER.warn("Yggdrasil source key should not contain a dot: {}", name);
+            }
 
             String typeRaw = config.getString("type", null);
             if (typeRaw == null) {
@@ -145,9 +138,9 @@ public class ConfigAgent {
 
             switch (type) {
                 case OFFICIAL:
-                    String sessionHost = trimTrailingSlash(config.getString("sessionHost", null), YggdrasilEnvironment.PROD.getEnvironment().sessionHost());
-                    String servicesHost = trimTrailingSlash(config.getString("servicesHost", null), YggdrasilEnvironment.PROD.getEnvironment().servicesHost());
-                    String profilesHost = trimTrailingSlash(config.getString("profilesHost", null), YggdrasilEnvironment.PROD.getEnvironment().profilesHost());
+                    String sessionHost = trimTrailingSlash(config.getString("sessionHost", null), OfficialYggdrasilSource.DEFAULT_SESSION_HOST);
+                    String servicesHost = trimTrailingSlash(config.getString("servicesHost", null), OfficialYggdrasilSource.DEFAULT_SERVICES_HOST);
+                    String profilesHost = trimTrailingSlash(config.getString("profilesHost", null), OfficialYggdrasilSource.DEFAULT_PROFILES_HOST);
 
                     sources.add(new OfficialYggdrasilSource(
                         name,
@@ -166,14 +159,13 @@ public class ConfigAgent {
                     if (!apiRoot.endsWith("/")) {
                         apiRoot = apiRoot.concat("/");
                     }
-                    ConfigAgent.addPublicKey(name, apiRoot);
                     sources.add(new BlessingSkinYggdrasilSource(name, apiRoot, ordinal));
             }
         }
         return new YggdrasilConfig(sources);
     }
 
-    private static String trimTrailingSlash(String host, String fallback) {
+    private static String trimTrailingSlash(@Nullable String host, String fallback) {
         if (host == null) {
             host = fallback;
         }
@@ -181,15 +173,5 @@ public class ConfigAgent {
             return host.substring(0, host.length() - 1);
         }
         return host;
-    }
-
-    private static void addPublicKey(String name, String blessingApiRoot) {
-        Optional<PublicKey> key = ParseUtil.getPublicKey(blessingApiRoot);
-        if (key.isEmpty()) {
-            MultiYggdrasil.LOGGER.warn("Cannot fetch key from source {}.", name);
-            return;
-        }
-        MultiYggdrasilServicesKeyInfo.PUBLIC_KEYS.add(key.get());
-        MultiYggdrasil.LOGGER.debug("Successfully fetched public key from source {}.", name);
     }
 }
