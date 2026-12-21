@@ -40,11 +40,17 @@ jobs:
       # 拉取请求使用合并引用，按检出的模块选择工具链，旧版分支仍用 Java 21 运行 Gradle。
       - uses: actions/setup-java@v5
         if: hashFiles('versions/1.20.4-*/gradle.properties') != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with: { distribution: jetbrains, java-version: '17' }
       - uses: actions/setup-java@v5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with: { distribution: jetbrains, java-version: '21' }
       - uses: actions/setup-java@v5
         if: hashFiles('versions/26.*-*/gradle.properties') != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with: { distribution: jetbrains, java-version: '25' }
       - uses: gradle/actions/setup-gradle@v6
       - uses: ./.github/actions/prepare-qualia
