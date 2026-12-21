@@ -24,9 +24,9 @@ package com.qiushui1012.mod.multiyggdrasil.util;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
-import com.google.gson.JsonPrimitive;
 import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
 
 import java.io.ByteArrayOutputStream;
@@ -135,12 +135,14 @@ public class ParseUtil {
     }
 
     static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
-        JsonPrimitive key = metadata.getAsJsonPrimitive("signaturePublickey");
-        if (key == null) {
-            key = metadata.getAsJsonPrimitive("signaturePublicKey");
+        String field = metadata.has("signaturePublickey") ? "signaturePublickey" : "signaturePublicKey";
+        if (!metadata.has(field)) {
+            return Optional.empty();
         }
-        return Optional.ofNullable(key)
-            .map(JsonPrimitive::getAsString)
-            .map(ParseUtil::parseSignaturePublicKey);
+        JsonElement key = metadata.get(field);
+        if (!key.isJsonPrimitive() || !key.getAsJsonPrimitive().isString()) {
+            throw new JsonParseException("Expected a PEM string in " + field);
+        }
+        return Optional.of(parseSignaturePublicKey(key.getAsString()));
     }
 }
