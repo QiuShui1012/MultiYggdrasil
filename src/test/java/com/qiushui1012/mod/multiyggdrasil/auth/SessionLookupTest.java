@@ -5,6 +5,8 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.ProfileLookupCallback;
 import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
+import com.mojang.authlib.minecraft.MinecraftProfileTextures;
+import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.yggdrasil.ProfileResult;
 import com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService;
 import com.sun.net.httpserver.HttpServer;
@@ -17,6 +19,7 @@ import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -83,7 +86,37 @@ public class SessionLookupTest {
         ProfileResult result = session.hasJoinedServer("example", "server", null);
         assertNotNull(result);
         assertEquals(id, result.profile().getId());
+        assertEquals("valid", AuthenticatedSource.name(result.profile()));
         assertEquals(0, unused.get());
+    }
+
+    @Test
+    public void onlyLoginCanMarkTheExactProfileAndNeverExposesSourceProperties() throws AuthenticationException {
+        String body = "{\"id\":\"" + id + "\",\"name\":\"example\",\"properties\":["
+            + "{\"name\":\"multiyggdrasil:login_source\",\"value\":\"fake\"},"
+            + "{\"name\":\"textures\",\"value\":\"example\",\"signature\":\"signed\"}]}";
+        respond("/first/", 204, "");
+        respond("/second/", 200, body);
+        var service = sessions();
+        ProfileResult login = service.hasJoinedServer("example", "server", null);
+        assertNotNull(login);
+        GameProfile profile = login.profile();
+        assertEquals("second", AuthenticatedSource.name(profile));
+        assertEquals("example", profile.getName());
+        assertEquals(id, profile.getId());
+        assertEquals(1, profile.getProperties().size());
+        assertEquals("signed", profile.getProperties().get("textures").iterator().next().signature());
+        assertNull(AuthenticatedSource.name(new GameProfile(id, "example")));
+        ProfileResult fetched = service.fetchProfile(id, true);
+        assertNotNull(fetched);
+        assertNull(AuthenticatedSource.name(fetched.profile()));
+        assertEquals(profile.getProperties(), fetched.profile().getProperties());
+    }
+
+    @Test
+    public void rejectsNullTextureEntriesWithoutThrowing() {
+        String value = Base64.getEncoder().encodeToString("{\"textures\":{\"SKIN\":null}}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(MinecraftProfileTextures.EMPTY, sessions().unpackTextures(new Property("textures", value)));
     }
 
     @Test

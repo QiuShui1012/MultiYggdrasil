@@ -2,7 +2,11 @@
   "required": true,
   "package": "com.qiushui1012.mod.multiyggdrasil.mixin",
   "mixins": [
-    "PhysicalServerStartMixin"
+    "PhysicalServerStartMixin",
+    "ChatTypeSourceDisplayMixin",
+    "ServerPlayerTabSourceDisplayMixin",
+    "ServerScoreboardSourceDisplayMixin",
+    "PlayerListSourceDisplayMixin"
   ],
   "compatibilityLevel": "JAVA_${java_version}",
   "injectors": {

@@ -55,9 +55,12 @@ import javax.annotation.Nullable;
 public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    private record SessionCheck(URL url, String source) {
+    }
+
     private final List<String> baseUrls = new ArrayList<>();
     private final List<URL> joinUrls = new ArrayList<>();
-    private final List<URL> checkUrls = new ArrayList<>();
+    private final List<SessionCheck> checks = new ArrayList<>();
 
     private final MinecraftClient client;
     private final ServicesKeySet servicesKeySet;
@@ -81,7 +84,7 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
             baseUrls.add(baseUrl);
 
             joinUrls.add(HttpAuthenticationService.constantURL(baseUrl + "join"));
-            checkUrls.add(HttpAuthenticationService.constantURL(baseUrl + "hasJoined"));
+            checks.add(new SessionCheck(HttpAuthenticationService.constantURL(baseUrl + "hasJoined"), env.name()));
         }
     }
 
@@ -125,12 +128,15 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
 
         final String query = HttpAuthenticationService.buildQuery(arguments);
         @Nullable AuthenticationUnavailableException unavailable = null;
-        for (URL checkUrl : checkUrls) {
+        for (SessionCheck check : checks) {
+            URL checkUrl = check.url();
             try {
                 URL url = HttpAuthenticationService.concatenateURL(checkUrl, query);
                 HasJoinedMinecraftServerResponse response = client.get(url, HasJoinedMinecraftServerResponse.class);
                 if (response != null && response.id() != null) {
-                    return profileResult(response.id(), profileName, response.properties(), response.profileActions());
+                    ProfileResult result = profileResult(response.id(), profileName, response.properties(), response.profileActions());
+                    AuthenticatedSource.recordLogin(result.profile(), check.source());
+                    return result;
                 }
             } catch (MinecraftClientException e) {
                 if (e.toAuthenticationException() instanceof AuthenticationUnavailableException failure) {
@@ -173,6 +179,9 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
 
         final Map<MinecraftProfileTexture.Type, MinecraftProfileTexture> textures = result.textures();
         for (final Map.Entry<MinecraftProfileTexture.Type, MinecraftProfileTexture> entry : textures.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().getUrl() == null) {
+                return MinecraftProfileTextures.EMPTY;
+            }
             final String url = entry.getValue().getUrl();
             if (!TextureUrlChecker.isAllowedTextureDomain(url)) {
                 LOGGER.error("Textures payload contains blocked domain: {}", url);
@@ -220,6 +229,7 @@ public class MultiYggdrasilMcSessionService implements MinecraftSessionService {
         GameProfile profile = new GameProfile(id, name);
         if (properties != null) {
             profile.getProperties().putAll(properties);
+            profile.getProperties().removeAll(AuthenticatedSource.PROPERTY_NAME);
         }
         Set<ProfileActionType> types = actions.stream().map(ProfileAction::type).collect(Collectors.toSet());
         return new ProfileResult(profile, types);

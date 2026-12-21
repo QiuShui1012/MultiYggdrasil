@@ -24,12 +24,29 @@ MultiYggdrasil 是一个运行于 Forge | Fabric | NeoForge 的模组。
 2. 放入 `/mods` 文件夹
 3. 启动游戏
 
+### 选择 NeoForge 版本
+
+Minecraft 1.21.1 至 1.21.8 按小版本分别发布 NeoForge 模组包，请选择与游戏版本完全匹配的文件。每个包都内嵌对应版本的 [AnvilLib Config](https://repo.maven.apache.org/maven2/dev/anvilcraft/lib/)，无需单独安装。Minecraft 1.20.3 至 1.20.4 使用 1.20.4 构建，1.20.5 至 1.21 使用 1.20.6 构建。
+
 ## 配置
 
 服务端启动时读取 `config/multiyggdrasil.ini`，修改后重启生效。首次启动时，如果只有旧文件 `config/multi-yggdrasil.ini`，模组会将其原样复制到新路径并保留旧文件；两个文件都不存在时生成默认配置。保存世界和关闭服务器时不会改写配置。
 
+### 显示登录来源（默认关闭）
+
+服务端管理员在独立的服务端配置中设置 `show_login_source = true`，即可让所有玩家在 Tab 列表和聊天发送者名称前看到 `[LittleSkin]` 等标识。标识取自本次通过 `hasJoined` 验证的配置节名称，支持中文。请勿在节名中填写私密信息。客户端无需安装模组。
+
+- Fabric：修改 `config/multiyggdrasil-server.toml` 后重启服务器。
+- Forge、NeoForge：在世界目录下的 `serverconfig/multiyggdrasil-server.toml` 设置该项，加载器重载 `SERVER` 配置后刷新在线玩家列表。支持全局服务端配置的 NeoForge 版本也可使用 `config/multiyggdrasil-server.toml`。
+
+服务端保留自定义 Tab 名称和队伍样式，队伍变化时同步刷新列表。标识不影响玩家名、UUID、存档、头顶名称或签名消息正文。服务端只在内存中记录认证结果，忽略外来同名属性，普通档案查询不产生标识。
+
+登录来源标识参考 [Jvluoyeah/MultiYggdrasil](https://github.com/Jvluoyeah/MultiYggdrasil/tree/160d78f9553acad800441defbda10a29c358e7c0)。Fabric、Forge 和 NeoForge 1.20.3 至 1.21 移植了 [AnvilLib 配置模块](https://github.com/Anvil-Dev/AnvilLib/tree/releases/26.3/module.config) 所需的布尔配置功能。Copyright (c) 2024 Gugle，遵循 [MIT 许可证](LICENSE_AnvilLib)。
+
+### 认证源
+
 ```ini
-[SomeRandomMirror]                     # *名称，可随意设置，无影响
+[SomeRandomMirror]                     # *认证源名称，开启来源标识后向玩家显示
 type = OFFICIAL                        # *类型，目前支持“OFFICIAL”和“BLESSING_SKIN”
 authHost = https://a.random.mirror     # “OFFICIAL”类型的特定值，需求见下表
 accountsHost = https://a.random.mirror # “OFFICIAL”类型的特定值，需求见下表

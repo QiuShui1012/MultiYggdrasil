@@ -1,0 +1,29 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="${mod_license}"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+description='''${mod_description}'''
+logoFile="icon.png"
+displayURL = "${mod_homepage}"
+authors="QiuShui1012"
+
+[[mixins]]
+config="${mod_id}.mixins.json"
+
+[[dependencies."${mod_id}"]]
+    modId="minecraft"
+    type="required"
+    versionRange="${minecraft_dependency}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies."${mod_id}"]]
+    modId="anvillib_config"
+    type="required"
+    versionRange="[${anvil_config_version},3.0.0)"
+    ordering="AFTER"
+    side="BOTH"

@@ -20,11 +20,15 @@ preprocess {
 
     var mc12004_neoforge = createNode("1.20.4-neoforge", 1_20_04, 'mojang')
     var mc12006_neoforge = createNode("1.20.6-neoforge", 1_20_06, 'mojang')
-    var mc12105_neoforge = createNode("1.21.5-neoforge", 1_21_05, 'mojang')
-
     mc12004_forge.link(mc12004_neoforge, null)
     mc12004_neoforge.link(mc12006_neoforge, null)
-    mc12006_neoforge.link(mc12105_neoforge, null)
+
+    // 每个 AnvilLib Config 发行包都限定对应的 Minecraft 小版本。
+    var mc12101_neoforge = createNode("1.21.1-neoforge", 1_21_01, 'mojang')
+    mc12006_neoforge.link(mc12101_neoforge, null)
+    for (int patch = 2; patch <= 8; patch++) {
+        mc12101_neoforge.link(createNode("1.21.${patch}-neoforge", 1_21_00 + patch, 'mojang'), null)
+    }
 
     for (final def node in getNodes()) {
         findProject(node.project).ext.mcVersion = node.mcVersion
