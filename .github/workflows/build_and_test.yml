@@ -9,19 +9,22 @@ on:
         required: false
         type: string
         default: beta
+    secrets:
+      MODRINTH_TOKEN:
+        required: false
+      CURSEFORGE_TOKEN:
+        required: false
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
     name: Build All Modules
-    permissions:
-      contents: write
-      actions: read
     runs-on: ubuntu-latest
     outputs:
-      versions: ${{ steps.versions.outputs.list }}
-      mod_id: ${{ steps.meta.outputs.mod_id }}
+      artifact: ${{ steps.meta.outputs.artifact }}
+      versions: ${{ steps.meta.outputs.versions }}
       mod_name: ${{ steps.meta.outputs.mod_name }}
       mod_version: ${{ steps.meta.outputs.version }}
     env:
@@ -30,156 +33,123 @@ jobs:
       VERSION_TYPE: ${{ inputs.version_type }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@v4
-
-      - name: Setup JDKs
-        uses: actions/setup-java@v4
-        with:
-          distribution: jetbrains
-          java-version: |
-            21
-            25
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      # 拉取请求使用合并引用，按检出的模块选择工具链，旧版分支仍用 Java 21 运行 Gradle。
+      - uses: actions/setup-java@v5
+        if: hashFiles('versions/1.20.4-*/gradle.properties') != ''
+        with: { distribution: jetbrains, java-version: '17' }
+      - uses: actions/setup-java@v5
+        with: { distribution: jetbrains, java-version: '21' }
+      - uses: actions/setup-java@v5
+        if: hashFiles('versions/26.*-*/gradle.properties') != ''
+        with: { distribution: jetbrains, java-version: '25' }
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: ./.github/actions/prepare-qualia
 
       - name: Build every module in one run
-        run: ./gradlew copyAllJars --no-daemon --stacktrace
+        run: bash gradlew copyAllJars -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64 --no-daemon --stacktrace
 
-      - name: Read project metadata
+      - name: 校验产物并生成测试矩阵
         id: meta
+        shell: python
         run: |
-          echo "mod_id=$(grep '^mod.id=' gradle.properties | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-          echo "mod_name=$(grep '^mod.name=' gradle.properties | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-          echo "version=$(./gradlew -q printVersion --no-daemon)" >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import sys
+          from pathlib import Path
 
-      - name: Read version matrix
-        id: versions
-        run: echo "list=$(jq -c .versions settings.json)" >> "$GITHUB_OUTPUT"
+          sys.path.insert(0, '.github/release')
+          from artifacts import check_jar, filenames, game_catalog, modules
+          from common import mod_version, output, require
 
-      - name: Check collected jars
-        run: |
-          ls -l build/libs
-          test -n "$(ls -A build/libs/*.jar)"
+          props = Path('gradle.properties').read_bytes()
+          mod = dict(line.split('=', 1) for line in props.decode().splitlines() if line.startswith('mod.'))
+          suffix = {'alpha': 'pr', 'beta': 'snapshot'}[os.environ['VERSION_TYPE']]
+          version = f"{mod_version(props)}+{suffix}.{os.environ['GITHUB_RUN_NUMBER']}"
+          configs = modules(os.environ['GITHUB_SHA'], game_catalog(), lambda path, _: Path(path).read_bytes())
+          matrix = []
+          for module, config in configs.items():
+              jar, sources = filenames(module, version)
+              java = check_jar(Path('build/libs', jar), config, version)
+              require(Path('build/libs', sources).is_file(), f'缺少源码包：{sources}')
+              matrix.append(dict(config, module=module, jar=jar, sources=sources, java=java, games='\n'.join(config['games'])))
+          output('mod_name', mod['mod.name'])
+          output('version', version)
+          output('artifact', f"{mod['mod.id']}-{version}")
+          output('versions', json.dumps(matrix))
 
       - name: Capture mod jars
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.meta.outputs.mod_id }}-${{ steps.meta.outputs.version }}
+          name: ${{ steps.meta.outputs.artifact }}
           path: |
             build/libs/*.jar
             build/devlibs/*.jar
           if-no-files-found: error
 
   gametest:
-    name: Game Test ${{ matrix.version }}
+    name: Game Test ${{ matrix.module }}
     needs: build
     if: ${{ !inputs.pr_build }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJson(needs.build.outputs.versions) }}
+        include: ${{ fromJSON(needs.build.outputs.versions) }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - &download
+        uses: actions/download-artifact@v8
         with:
-          persist-credentials: false
-
-      - name: Download mod jars
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.build.outputs.mod_id }}-${{ needs.build.outputs.mod_version }}
+          github-token: ${{ github.token }}
+          name: ${{ needs.build.outputs.artifact }}
           path: built
 
-      - name: Read module metadata
-        id: module
-        run: |
-          FILE=versions/${{ matrix.version }}/gradle.properties
-          echo "minecraft=$(grep '^action.minecraft_version=' "$FILE" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-          echo "loader=$(grep '^action.mod_loader=' "$FILE" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-          echo "loader_version=$(grep '^action.loader_version=' "$FILE" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-          echo "java=$(grep '^action.java_version=' "$FILE" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-          echo "extra_mods=$(grep '^action.extra_mods=' "$FILE" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Java ${{ steps.module.outputs.java }}
-        uses: actions/setup-java@v4
+      - name: Setup Java ${{ matrix.java }}
+        uses: actions/setup-java@v5
         with:
-          distribution: jetbrains
-          java-version: ${{ steps.module.outputs.java }}
+          distribution: zulu
+          java-version: ${{ matrix.java }}
 
       - name: Test dedicated server startup and shutdown
-        uses: Anvil-Dev/dedicated-server-launch-test@universal
+        uses: Anvil-Dev/dedicated-server-launch-test@2b5a1809b9d57523673eed3a92f3f58cabd72c0b
         with:
-          minecraft_version: ${{ steps.module.outputs.minecraft }}
-          mod_loader: ${{ steps.module.outputs.loader }}
-          loader_version: ${{ steps.module.outputs.loader_version }}
-          mods: built/build/libs/${{ needs.build.outputs.mod_id }}-${{ matrix.version }}-${{ needs.build.outputs.mod_version }}.jar
-          extra-mods: ${{ steps.module.outputs.extra_mods }}
-          quiet-setup: True
+          minecraft_version: ${{ matrix.game }}
+          mod_loader: ${{ matrix.loader }}
+          loader_version: ${{ matrix.loader_version }}
+          mods: built/libs/${{ matrix.jar }}
+          extra-mods: ${{ matrix.extra }}
+          quiet-setup: 'true'
 
   publish:
-    name: Publish ${{ matrix.version }}
+    name: Publish ${{ matrix.module }}
     needs: [build, gametest]
-    if: ${{ !inputs.pr_build }}
+    if: ${{ github.event_name == 'push' && !inputs.pr_build && inputs.version_type == 'beta' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        version: ${{ fromJson(needs.build.outputs.versions) }}
+        include: ${{ fromJSON(needs.build.outputs.versions) }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Download mod jars
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.build.outputs.mod_id }}-${{ needs.build.outputs.mod_version }}
-          path: built
-
-      - name: Read module metadata
-        id: module
-        run: |
-          FILE=versions/${{ matrix.version }}/gradle.properties
-          echo "loader=$(grep '^action.mod_loader=' "$FILE" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-          echo "game_versions=$(grep '^dependencies.minecraft_dependency=' "$FILE" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+      - *download
 
       - name: Publish Mod
         uses: Kira-NT/mc-publish@v3.3
-        continue-on-error: true
         with:
-          name: "${{ needs.build.outputs.mod_name }} ${{ matrix.version }} v${{ needs.build.outputs.mod_version }}"
+          name: "${{ needs.build.outputs.mod_name }} ${{ matrix.module }} v${{ needs.build.outputs.mod_version }}"
           version: ${{ needs.build.outputs.mod_version }}
-          version-type: ${{ inputs.version_type }}
-          fail-mode: skip
-          loaders: ${{ steps.module.outputs.loader }}
-          game-versions: ${{ steps.module.outputs.game_versions }}
+          version-type: beta
+          loaders: ${{ matrix.loader }}
+          game-versions: ${{ matrix.games }}
           modrinth-id: LstvoJcB
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
           modrinth-featured: true
           curseforge-id: 1303093
           curseforge-token: ${{ secrets.CURSEFORGE_TOKEN }}
           files: |
-            built/build/libs/${{ needs.build.outputs.mod_id }}-${{ matrix.version }}-${{ needs.build.outputs.mod_version }}.jar
-            built/build/libs/${{ needs.build.outputs.mod_id }}-${{ matrix.version }}-${{ needs.build.outputs.mod_version }}-sources.jar
-
-      - name: Upload release asset
-        if: ${{ inputs.version_type == 'release' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            built/build/libs/${{ needs.build.outputs.mod_id }}-${{ matrix.version }}-${{ needs.build.outputs.mod_version }}.jar
+            built/libs/${{ matrix.jar }}
+            built/libs/${{ matrix.sources }}

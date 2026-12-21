@@ -70,7 +70,3 @@ for (String version : versions) {
 }
 
 rootProject.name = "MultiYggdrasil"
-
-if (file("../QualiaIni").isDirectory()) {
-    includeBuild("../QualiaIni")
-}

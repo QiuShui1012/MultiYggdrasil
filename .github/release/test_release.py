@@ -79,9 +79,12 @@ class ReleaseTests(unittest.TestCase):
         with (patch.object(release, "artifact", side_effect=[False, True]), patch.object(release, "gh"),
               patch.object(release, "github", return_value=refs) as api, patch.object(release, "game_catalog"),
               patch.object(release, "modules", return_value={}), patch.object(release, "output") as output,
+              patch.object(release, "tag_record") as tag, patch.object(release, "find_release") as published,
               patch.object(release, "generate_notes", return_value="更新内容") as notes):
             release.prepare()
             release.prepare()
+            tag.assert_not_called()
+            published.assert_not_called()
             self.assertEqual(json.loads(Path("plan.json").read_bytes()), self.plan)
             result = dict(c.args for c in output.call_args_list)
             builds = json.loads(result["builds"])
@@ -125,8 +128,9 @@ class ReleaseTests(unittest.TestCase):
                 f"dependencies.minecraft_dependency=>=26.3 <26.4\ndependencies.minecraft_version=26.3\n"
                 f"action.minecraft_version=26.3\naction.mod_loader={loader}\naction.loader_version={version}\n"
                 "action.java_version=25\n").encode()
-        with patch.object(artifacts, "contents", side_effect=lambda path, sha: files[path]):
-            modules = artifacts.modules(SHA, ["26.4", "26.3.1", "26.3", "26.2"])
+        with patch.object(artifacts, "contents") as remote:
+            modules = artifacts.modules(SHA, ["26.4", "26.3.1", "26.3", "26.2"], read=lambda path, sha: files[path])
+            remote.assert_not_called()
         for loader, version in loaders.items():
             with self.subTest(loader=loader):
                 module = modules["26.3-" + loader]

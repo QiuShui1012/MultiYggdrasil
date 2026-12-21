@@ -1,0 +1,38 @@
+name: 准备 QualiaIni
+description: Maven Central 缺少指定版本时，从已锁定的公开提交准备相同坐标。
+runs:
+  using: composite
+  steps:
+    - name: 查询 Maven Central
+      id: central
+      shell: bash
+      run: |
+        set -euo pipefail
+        base=https://repo.maven.apache.org/maven2/com/qiushui1012/lib/qualia-ini/1.0.0/qualia-ini-1.0.0
+        for ext in pom jar; do
+          status="$(curl -sS --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' "$base.$ext")"
+          case "$status" in
+            200) ;;
+            404) echo 'build=true' >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *) echo "查询 QualiaIni $ext 失败：HTTP $status" >&2; exit 1 ;;
+          esac
+        done
+        echo 'Maven Central 已提供 QualiaIni 1.0.0'
+
+    # Central 上架后删除此操作和两个工作流中的调用。预演只把产物写入执行器的本地仓库。
+    - uses: actions/checkout@v6
+      if: steps.central.outputs.build == 'true'
+      with:
+        repository: QualiaApps/QualiaIni
+        ref: 5c3f0b771a50fac5bdc5c3d9bafba93469c75dc5
+        path: .qualia-ini
+        persist-credentials: false
+    - name: 准备本地 Maven 坐标
+      if: steps.central.outputs.build == 'true'
+      shell: bash
+      working-directory: .qualia-ini
+      run: |
+        set -euo pipefail
+        export JAVA_HOME="$JAVA_HOME_21_X64"
+        bash gradlew publishToMavenLocal --no-daemon --stacktrace
+        test -s "$HOME/.m2/repository/com/qiushui1012/lib/qualia-ini/1.0.0/qualia-ini-1.0.0.jar"
