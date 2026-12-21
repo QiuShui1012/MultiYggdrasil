@@ -9,11 +9,11 @@ import com.qiushui1012.mod.multiyggdrasil.source.BlessingSkinYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.OfficialYggdrasilSource;
 import com.qiushui1012.mod.multiyggdrasil.source.YggdrasilSourceType;
 
-import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,58 +45,39 @@ public class ConfigAgent {
         //#endif
     }
 
-    public static Path newConfigPath() {
-        return configDir().resolve(FILE_NAME);
-    }
-
-    public static Path legacyConfigPath() {
-        return configDir().resolve(LEGACY_FILE_NAME);
-    }
-
-    /**
-     * Locates the configuration file to read. The current file name wins; the
-     * legacy name is only consulted when the current file is absent.
-     *
-     * @return the file that exists, or the current file path when neither exists
-     */
-    public static Path resolveConfigPath() {
-        Path current = newConfigPath();
-        if (Files.exists(current)) {
+    static Path prepareConfig(Path dir) {
+        Path current = dir.resolve(FILE_NAME);
+        if (!Files.notExists(current)) {
             return current;
         }
-        Path legacy = legacyConfigPath();
-        if (Files.exists(legacy)) {
-            MultiYggdrasil.LOGGER.info("Reading legacy config {}. It will be replaced by {} on next save.", legacy, current);
-            return legacy;
+        Path legacy = dir.resolve(LEGACY_FILE_NAME);
+        boolean migrate = Files.isRegularFile(legacy);
+        try {
+            Files.createDirectories(dir);
+            // 避免写入中断留下不完整的新文件，导致下次启动忽略旧配置。
+            Path temp = Files.createTempFile(dir, FILE_NAME, ".tmp");
+            try {
+                if (migrate) {
+                    Files.copy(legacy, temp, StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    List<String> lines = new ArrayList<>();
+                    for (BaseYggdrasilSource source : YggdrasilConfig.DEFAULT.sources()) {
+                        lines.add('[' + source.getName() + ']');
+                        lines.addAll(source.serialize());
+                    }
+                    Files.write(temp, lines, StandardCharsets.UTF_8);
+                }
+                Files.move(temp, current);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException e) {
+            MultiYggdrasil.LOGGER.warn("Cannot initialize config {}.", current, e);
+            if (migrate && Files.notExists(current)) {
+                return legacy;
+            }
         }
         return current;
-    }
-
-    public static void save(Path configPath, YggdrasilConfig config) {
-        tryMkConfigDirs();
-        try (BufferedWriter writer = Files.newBufferedWriter(configPath, StandardCharsets.UTF_8)) {
-            for (BaseYggdrasilSource source : config.sources()) {
-                String name = source.getName();
-                writer.write('[' + name + ']');
-                writer.newLine();
-
-                List<String> lines = source.serialize();
-                for (String line : lines) {
-                    writer.write(line);
-                    writer.newLine();
-                }
-            }
-            MultiYggdrasil.LOGGER.info("Successfully saved config to {}", configPath);
-        } catch (IOException e) {
-            MultiYggdrasil.LOGGER.warn("Cannot save config to {}.", configPath, e);
-        }
-    }
-
-    private static void tryMkConfigDirs() {
-        Path dir = configDir();
-        if (!Files.exists(dir) && !dir.toFile().mkdirs()) {
-            MultiYggdrasil.LOGGER.warn("Cannot mk config dirs. Path: {}", dir);
-        }
     }
 
     public static YggdrasilConfig parse(Path configPath) {
