@@ -71,10 +71,10 @@ public class RequestUtil {
         if (urls.isEmpty()) {
             throw new AuthenticationException("No authentication sources configured");
         }
-        AuthenticationException failure = null;
+        @Nullable AuthenticationException failure = null;
         for (URL url : urls) {
             try {
-                T result = makeRequest(proxy, url, input, classOfT);
+                @Nullable T result = makeRequest(proxy, url, input, classOfT);
                 if (accepted.test(result)) {
                     return result;
                 }
@@ -95,6 +95,10 @@ public class RequestUtil {
         try {
             HttpURLConnection connection = createUrlConnection(proxy, url);
             if (input != null) {
+                // 批量档案查询只提交角色名；其余 POST 可能携带密码或令牌，不能重发到重定向地址。
+                if (classOfT != ProfileSearchResultsResponse.class) {
+                    connection.setInstanceFollowRedirects(false);
+                }
                 byte[] post = gson.toJson(input).getBytes(StandardCharsets.UTF_8);
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 connection.setDoOutput(true);
@@ -102,7 +106,7 @@ public class RequestUtil {
                     stream.write(post);
                 }
             }
-            T result = gson.fromJson(readResponse(connection), classOfT);
+            @Nullable T result = gson.fromJson(readResponse(connection), classOfT);
             checkError(result);
             return result;
         } catch (final IOException | IllegalStateException | IllegalArgumentException | JsonParseException e) {
@@ -130,7 +134,7 @@ public class RequestUtil {
                 return IOUtils.toString(stream, StandardCharsets.UTF_8);
             }
         }
-        try (InputStream stream = connection.getErrorStream()) {
+        try (@Nullable InputStream stream = connection.getErrorStream()) {
             if (status >= 400 && status < 500) {
                 if (stream != null) {
                     checkError(gson.fromJson(IOUtils.toString(stream, StandardCharsets.UTF_8), Response.class));
@@ -155,8 +159,8 @@ public class RequestUtil {
         @Override
         public GameProfile deserialize(final JsonElement json, final Type typeOfT, final JsonDeserializationContext context) throws JsonParseException {
             final JsonObject object = json.getAsJsonObject();
-            final UUID id = context.deserialize(object.get("id"), UUID.class);
-            final String name = context.deserialize(object.get("name"), String.class);
+            @Nullable final UUID id = context.deserialize(object.get("id"), UUID.class);
+            @Nullable final String name = context.deserialize(object.get("name"), String.class);
             return new GameProfile(id, name);
         }
 

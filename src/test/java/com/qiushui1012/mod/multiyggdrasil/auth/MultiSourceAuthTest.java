@@ -107,6 +107,24 @@ public class MultiSourceAuthTest {
         assertThrows(AuthenticationUnavailableException.class, () -> sessions.hasJoinedServer(player, "server", null));
     }
 
+    private void redirect(String path, String location) {
+        server.createContext(path, exchange -> {
+            requests.add(exchange.getRequestURI());
+            exchange.getResponseHeaders().set("Location", location);
+            exchange.sendResponseHeaders(307, -1);
+            exchange.close();
+        });
+    }
+
+    @Test
+    public void joinDoesNotForwardCredentialsToRedirectTarget() throws Exception {
+        redirect("/first" + JOIN, "/unconfigured");
+        reply("/unconfigured", 204, "");
+        reply("/second" + JOIN, 204, "");
+        sessions.joinServer(player, "token", "server");
+        assertEquals(Arrays.asList(URI.create("/first" + JOIN), URI.create("/second" + JOIN)), requests);
+    }
+
     @Test
     public void joinStopsOnEmptySuccess() throws Exception {
         reply("/first" + JOIN, 403, DENIED);
@@ -148,7 +166,8 @@ public class MultiSourceAuthTest {
     public void skipsEmptyAndIncompleteBatchResults() {
         reply("/first/profiles/minecraft", 204, "");
         reply("/second/profiles/minecraft", 200, "[{\"name\":\"example\"}," + PROFILE.replace("example", "other") + "]");
-        reply("/third/profiles/minecraft", 200, "[" + PROFILE + "]");
+        redirect("/third/profiles/minecraft", "/lookup");
+        reply("/lookup", 200, "[" + PROFILE + "]");
         List<GameProfile> found = new ArrayList<>();
         service.createProfileRepository().findProfilesByNames(new String[]{"example"}, Agent.MINECRAFT, new ProfileLookupCallback() {
             @Override
