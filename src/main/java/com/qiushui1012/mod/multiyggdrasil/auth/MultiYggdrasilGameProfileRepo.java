@@ -11,7 +11,7 @@ import com.mojang.authlib.ProfileLookupCallback;
 import com.mojang.authlib.exceptions.MinecraftClientException;
 import com.mojang.authlib.minecraft.client.MinecraftClient;
 import com.mojang.authlib.yggdrasil.ProfileNotFoundException;
-import com.mojang.authlib.yggdrasil.response.ProfileSearchResultsResponse;
+import com.mojang.authlib.yggdrasil.response.MinecraftProfilePropertiesResponse;
 
 import java.net.Proxy;
 import java.util.ArrayList;
@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.annotation.Nullable;
@@ -52,7 +53,7 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
 
         for (final String name : names) {
             if (!Strings.isNullOrEmpty(name)) {
-                criteria.add(name.toLowerCase());
+                criteria.add(name.toLowerCase(Locale.ROOT));
             }
         }
 
@@ -95,30 +96,30 @@ public class MultiYggdrasilGameProfileRepo implements GameProfileRepository {
                 failed = false;
 
                 try {
-                    final ProfileSearchResultsResponse response = client.post(
+                    final MinecraftProfilePropertiesResponse[] response = client.post(
                         HttpAuthenticationService.constantURL(searchPageUrl + "minecraft"),
                         request,
-                        ProfileSearchResultsResponse.class
+                        MinecraftProfilePropertiesResponse[].class
                     );
                     if (response == null) {
                         break;
                     }
-                    failCount = 0;
-
-                    LOGGER.debug(
-                        "Page {} returned {} results, parsing",
-                        0,
-                        response.profiles().size()
-                    );
-
-                    for (GameProfile profile : response.profiles()) {
-                        results.put(profile.getName().toLowerCase(), profile);
+                    for (MinecraftProfilePropertiesResponse profile : response) {
+                        if (profile == null || profile.id() == null || Strings.isNullOrEmpty(profile.name())) {
+                            continue;
+                        }
+                        String name = profile.name().toLowerCase(Locale.ROOT);
+                        if (request.contains(name)) {
+                            results.put(name, new GameProfile(profile.id(), profile.name()));
+                        }
                     }
 
                     try {
                         Thread.sleep(DELAY_BETWEEN_PAGES);
                     } catch (final InterruptedException ignored) {
                     }
+                } catch (IllegalArgumentException e) {
+                    LOGGER.warn("Invalid profile response from {}", searchPageUrl, e);
                 } catch (final MinecraftClientException e) {
                     failCount++;
 

@@ -132,8 +132,9 @@ public class SessionLookupTest {
     @Test
     public void looksUpMissingNamesAtTheNextSource() {
         respond("/first/", 204, "");
-        respond("/second/", 200, "[{\"id\":\"" + id + "\",\"name\":\"example\"}]");
-        var repo = new MultiYggdrasilGameProfileRepo(Proxy.NO_PROXY, List.of(source("first"), source("second")));
+        respond("/invalid/", 200, "[{\"name\":\"example\"},{\"name\":\"other\",\"id\":\"" + UUID.randomUUID() + "\"}]");
+        respond("/second/", 200, "[{\"id\":\"" + id + "\",\"name\":\"Example\"}]");
+        var repo = new MultiYggdrasilGameProfileRepo(Proxy.NO_PROXY, List.of(source("first"), source("invalid"), source("second")));
         List<UUID> found = new ArrayList<>();
         repo.findProfilesByNames(new String[]{"example"}, new ProfileLookupCallback() {
             @Override
