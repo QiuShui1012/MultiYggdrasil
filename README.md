@@ -26,9 +26,9 @@ MultiYggdrasil 是一个运行于 Forge | Fabric | NeoForge 的模组。
 
 ## 配置
 
-一个模板：
+服务端启动时读取 `config/multiyggdrasil.ini`，修改后重启生效。首次启动时，如果只有旧文件 `config/multi-yggdrasil.ini`，模组会将其原样复制到新路径并保留旧文件；两个文件都不存在时生成默认配置。保存世界和关闭服务器时不会改写配置。
+
 ```ini
-# 该配置路径位于 config/multi-yggdrasil.ini
 [SomeRandomMirror]                     # *名称，可随意设置，无影响
 type = OFFICIAL                        # *类型，目前支持“OFFICIAL”和“BLESSING_SKIN”
 authHost = https://a.random.mirror     # “OFFICIAL”类型的特定值，需求见下表
