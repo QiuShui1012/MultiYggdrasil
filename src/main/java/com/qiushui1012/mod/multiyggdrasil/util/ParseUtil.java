@@ -117,9 +117,7 @@ public class ParseUtil {
                 String content = response.body();
                 MultiYggdrasil.LOGGER.info("Response Code: {}", response.statusCode());
                 MultiYggdrasil.LOGGER.info("Response Body: {}", content);
-                return Optional.ofNullable(GSON.fromJson(content, JsonObject.class).getAsJsonPrimitive("signaturePublickey"))
-                    .map(JsonPrimitive::getAsString)
-                    .map(ParseUtil::parseSignaturePublicKey);
+                return parseMetadataPublicKey(GSON.fromJson(content, JsonObject.class));
             } catch (IOException | JsonSyntaxException e) {
                 MultiYggdrasil.LOGGER.error("Failed to fetch metadata", e);
                 throw new IllegalStateException(e);
@@ -135,5 +133,14 @@ public class ParseUtil {
         }
         MultiYggdrasil.LOGGER.error("Failed to fetch metadata", ex);
         throw new IllegalStateException(ex);
+    }
+
+    static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
+        JsonPrimitive key = metadata.getAsJsonPrimitive("signaturePublickey");
+        // Preserve the documented spelling when both keys are present.
+        if (key == null) key = metadata.getAsJsonPrimitive("signaturePublicKey");
+        return Optional.ofNullable(key)
+            .map(JsonPrimitive::getAsString)
+            .map(ParseUtil::parseSignaturePublicKey);
     }
 }

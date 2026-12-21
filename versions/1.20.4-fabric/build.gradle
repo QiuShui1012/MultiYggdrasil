@@ -74,6 +74,7 @@ configurations {
 }
 
 dependencies {
+    testImplementation "junit:junit:4.13.2"
     // Development environment
     minecraft("com.mojang:minecraft:${project.property("dependencies.minecraft_version")}")
     mappings loom.officialMojangMappings()
