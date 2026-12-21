@@ -26,7 +26,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
-import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonElement;
 import com.qiushui1012.mod.multiyggdrasil.MultiYggdrasil;
 
 import java.io.ByteArrayOutputStream;
@@ -118,15 +118,14 @@ public class ParseUtil {
                 if (metadata == null) {
                     throw new IllegalStateException("Empty metadata document from " + url);
                 }
-                JsonPrimitive key = metadata.getAsJsonPrimitive("signaturePublickey");
-                if (key == null) {
-                    return Optional.empty();
-                }
-                return Optional.of(parseSignaturePublicKey(key.getAsString()));
+                return parseMetadataPublicKey(metadata);
             } catch (JsonParseException | IllegalArgumentException e) {
                 MultiYggdrasil.LOGGER.error("Failed to read metadata from {}", url, e);
                 throw new IllegalStateException(e);
-            } catch (IOException | InterruptedException e) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted fetching metadata from " + url, e);
+            } catch (IOException e) {
                 lastFailure = e;
                 MultiYggdrasil.LOGGER.warn("Failed to fetch metadata from {}. Retrying... ({}/{})", url, attempt, MAX_ATTEMPTS);
             } finally {
@@ -136,5 +135,18 @@ public class ParseUtil {
 
         MultiYggdrasil.LOGGER.error("Failed to fetch metadata from {} after {} attempts.", url, MAX_ATTEMPTS, lastFailure);
         throw new IllegalStateException(lastFailure);
+    }
+
+    /** 两种元数据字段都存在时优先使用规范字段，禁止在其格式错误时切换公钥。 */
+    public static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
+        String field = metadata.has("signaturePublickey") ? "signaturePublickey" : "signaturePublicKey";
+        if (!metadata.has(field)) {
+            return Optional.empty();
+        }
+        JsonElement key = metadata.get(field);
+        if (!key.isJsonPrimitive() || !key.getAsJsonPrimitive().isString()) {
+            throw new JsonParseException("Expected a PEM string in " + field);
+        }
+        return Optional.of(parseSignaturePublicKey(key.getAsString()));
     }
 }

@@ -1,9 +1,12 @@
 {
   "required": true,
   "package": "com.qiushui1012.mod.multiyggdrasil.mixin",
-  "mixins": [
+  "server": [
     "LogicalServerSaveMixin",
     "PhysicalServerStartMixin"
+  ],
+  "client": [
+    "client.SkinTextureMixin"
   ],
   "compatibilityLevel": "JAVA_21",
   "injectors": {

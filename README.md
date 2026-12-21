@@ -24,6 +24,12 @@ MultiYggdrasil 是一个运行于 Forge | Fabric | NeoForge 的模组。
 2. 放入 `/mods` 文件夹
 3. 启动游戏
 
+## 客户端外置皮肤
+
+观看者安装模组后，客户端会在原版未验证出可用纹理时检查本地 `config/multiyggdrasil.ini` 中的 `BLESSING_SKIN` 来源。新文件缺失时读取旧文件 `config/multi-yggdrasil.ini`；两者都缺失时使用内置的 LittleSkin 和 ElyBy。只配置 `OFFICIAL` 即可关闭外置纹理信任。修改后重启客户端。
+
+客户端只从本地指定的 HTTPS 地址读取元数据，拒绝重定向。皮肤、披风和鞘翅的纹理地址必须全部符合签名方的 `skinDomains`，未签名、校验失败或无法加载元数据时沿用原版结果。服务器无法下发额外信任源。
+
 ## 配置
 
 一个模板：
