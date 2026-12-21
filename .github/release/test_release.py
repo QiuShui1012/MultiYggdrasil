@@ -100,6 +100,22 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             artifacts.game_versions("1.22.x", catalog)
 
+    def test_only_neoforge_accepts_beta_loader_versions(self):
+        def module(loader, version):
+            name = f"1.21.2-{loader}"
+            settings = json.dumps({"versions": [name]}).encode()
+            props = (f"dependencies.minecraft_dependency=1.21.2\ndependencies.minecraft_version=1.21.2\n"
+                     f"action.minecraft_version=1.21.2\naction.mod_loader={loader}\naction.loader_version={version}\n"
+                     "action.java_version=21\n").encode()
+            with patch.object(artifacts, "contents", side_effect=[settings, props]):
+                return artifacts.modules(SHA, ["1.21.2"])[name]
+
+        self.assertEqual(module("neoforge", "21.2.1-beta")["loader_version"], "21.2.1-beta")
+        for loader, version in [("forge", "21.2.1-beta"), ("fabric", "0.17.2-beta"),
+                                ("neoforge", "21.2.1-beta+foo"), ("neoforge", "21.2.1-beta/../foo")]:
+            with self.subTest(loader=loader, version=version), self.assertRaises(ValueError):
+                module(loader, version)
+
     def test_unsafe_module_metadata_is_rejected(self):
         props = (b"dependencies.minecraft_dependency=1.14.x\ndependencies.minecraft_version=1.14.4\n"
                  b"action.minecraft_version=1.14.4\naction.mod_loader=forge\naction.loader_version=28.2.28\n"
