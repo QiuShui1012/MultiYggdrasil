@@ -143,7 +143,8 @@ public class ParseUtil {
         throw new IllegalStateException(lastFailure);
     }
 
-    static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
+    /** 客户端和服务端共用公钥字段解析，优先采用 Yggdrasil 元数据规范中的拼写。 */
+    public static Optional<PublicKey> parseMetadataPublicKey(JsonObject metadata) {
         String field = metadata.has("signaturePublickey") ? "signaturePublickey" : "signaturePublicKey";
         if (!metadata.has(field)) {
             return Optional.empty();

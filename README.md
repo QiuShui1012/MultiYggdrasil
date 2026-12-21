@@ -39,6 +39,12 @@ MultiYggdrasil 是一个运行于 Forge | Fabric | NeoForge 的模组。
 
 登录标识参考 [Jvluoyeah/MultiYggdrasil](https://github.com/Jvluoyeah/MultiYggdrasil/tree/160d78f9553acad800441defbda10a29c358e7c0)。服务端布尔配置移植自 [AnvilLib](https://github.com/Anvil-Dev/AnvilLib/tree/releases/26.3/module.config)，Copyright (c) 2024 Gugle，适用 [MIT 许可](LICENSE_AnvilLib)。
 
+### 客户端外置皮肤
+
+观看者在客户端安装模组，并在本机 `config/multiyggdrasil.ini` 中按下方格式配置可信的 `BLESSING_SKIN` 节。新旧配置都不存在时使用内置的 LittleSkin 和 ElyBy；配置读取失败时停用额外信任。修改后重启客户端。
+
+原版安全纹理校验未通过时，客户端才会在皮肤加载线程读取本地来源的 HTTPS 元数据，并拒绝重定向。纹理必须带有有效签名，且所有纹理地址都必须属于同一签名源声明的 `skinDomains`。服务器下发的属性无法增加可信来源。该功能参考 [Jvluoyeah 的客户端实现](https://github.com/Jvluoyeah/MultiYggdrasil/blob/160d78f9553acad800441defbda10a29c358e7c0/src/main/java/com/qiushui1012/mod/multiyggdrasil/client/ClientTextureTrust.java)。
+
 ### 认证源
 
 ```ini
