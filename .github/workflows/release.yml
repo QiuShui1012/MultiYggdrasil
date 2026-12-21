@@ -1,17 +1,216 @@
-name: Create Release
+name: MultiYggdrasil 六分支发布
 on:
   workflow_dispatch:
-  release:
-    types:
-      - published
+    inputs:
+      tag:
+        description: 发布标签与构建版本，不带 v（例如 1.2.0 或 1.2.0+rc.1）
+        type: string
+        required: true
+      generate_release_notes:
+        description: 使用 GitHub 生成 6.x 分支的更新说明
+        type: boolean
+        default: false
+      dry_run:
+        description: 仅构建、检查产物和启动全部服务端，不发布或升版
+        type: boolean
+        default: true
+
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: multiyggdrasil-release
+  cancel-in-progress: false
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  DRY_RUN: ${{ inputs.dry_run }}
 
 jobs:
+  prepare:
+    if: github.ref == 'refs/heads/dev/authlib-6.x' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    # GitHub 生成发布说明和查询草稿都需要写权限。
+    permissions: { contents: write, actions: read }
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      stable: ${{ steps.plan.outputs.stable }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: python3 -m unittest discover -s .github/release
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GENERATE_RELEASE_NOTES: ${{ inputs.generate_release_notes }}
+        run: python3 .github/release/release.py prepare
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.new == 'true'
+        with:
+          name: release-plan
+          path: plan.json
+          if-no-files-found: error
+
   build:
-    name: Build and Release
-    uses: ./.github/workflows/build_and_test.yml
-    with:
-      pr_build: false
-      version_type: release
-    secrets: inherit
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.builds) }}
+    steps:
+      - *checkout
+      - id: cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINE: ${{ matrix.line }}
+        run: python3 .github/release/release.py cache
+      - uses: actions/checkout@v6
+        if: steps.cache.outputs.built == 'false'
+        with:
+          ref: ${{ matrix.sha }}
+          path: source
+          persist-credentials: false
+      # Gradle 从相邻目录加载尚未发布到 Maven Central 的 QualiaIni，撤除 includeBuild 时一并删除。
+      - uses: actions/checkout@v6
+        if: steps.cache.outputs.built == 'false'
+        with:
+          repository: QualiaApps/QualiaIni
+          ref: b21bb6e7ae3337899807b28d162b4e8aa0137cc3
+          path: QualiaIni
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        if: steps.cache.outputs.built == 'false' && matrix.line == '6.x'
+        with: { distribution: jetbrains, java-version: '17' }
+      - uses: actions/setup-java@v5
+        if: steps.cache.outputs.built == 'false'
+        with: { distribution: jetbrains, java-version: '21' }
+      - uses: actions/setup-java@v5
+        if: steps.cache.outputs.built == 'false' && (matrix.line == '7.x-9.x' || matrix.line == '10.x')
+        with: { distribution: jetbrains, java-version: '25' }
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.cache.outputs.built == 'false'
+      - name: 按指定版本一次构建分支内全部模块
+        if: steps.cache.outputs.built == 'false'
+        working-directory: source
+        env:
+          SOURCE_SHA: ${{ matrix.sha }}
+          CI_BUILD: 'true'
+          VERSION_TYPE: release
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          bash gradlew copyAllJars "-Pmod.version=$RELEASE_TAG" -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64 --no-daemon --stacktrace
+          git rev-parse HEAD > build/libs/source.sha
+      - uses: actions/upload-artifact@v7
+        if: steps.cache.outputs.built == 'false'
+        with:
+          name: release-${{ matrix.line }}
+          path: source/build/libs/
+          if-no-files-found: error
+
+  verify:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    outputs:
+      tests: ${{ steps.inspect.outputs.tests }}
+      checksum: ${{ steps.inspect.outputs.checksum }}
+    steps:
+      - *checkout
+      - &bundles
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          pattern: release-*
+          path: artifacts
+      - id: inspect
+        run: python3 .github/release/artifacts.py
+
+  gametest:
+    needs: verify
+    name: 启动验证 / ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.verify.outputs.tests) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          name: release-${{ matrix.line }}
+          path: built
+      - name: 核对服务端将加载的主包
+        env:
+          JAR: ${{ matrix.jar }}
+          CHECKSUM: ${{ matrix.checksum }}
+        run: printf '%s  built/%s\n' "$CHECKSUM" "$JAR" | sha256sum --check
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: ${{ matrix.java }}
+      - uses: Anvil-Dev/dedicated-server-launch-test@2b5a1809b9d57523673eed3a92f3f58cabd72c0b
+        with:
+          minecraft_version: ${{ matrix.game }}
+          mod_loader: ${{ matrix.loader }}
+          loader_version: ${{ matrix.loader_version }}
+          mods: built/${{ matrix.jar }}
+          extra-mods: ${{ matrix.extra }}
+          quiet-setup: 'true'
+
+  publish:
+    needs: [verify, gametest]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read }
+    steps:
+      - *checkout
+      - *bundles
+      - name: 校验已测试文件，补传缺少的主包并公开 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA256: ${{ needs.verify.outputs.checksum }}
+        run: python3 .github/release/release.py publish
+
+  distribute:
+    needs: publish
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, statuses: write }
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [modrinth, curseforge]
+    steps:
+      - *checkout
+      - *bundles
+      - name: 逐模块核对上传回执并分发主包与源码包
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          MODRINTH_TOKEN: ${{ matrix.platform == 'modrinth' && secrets.MODRINTH_TOKEN || '' }}
+          CURSEFORGE_TOKEN: ${{ matrix.platform == 'curseforge' && secrets.CURSEFORGE_TOKEN || '' }}
+        run: python3 .github/release/mod_sites.py
+
+  bump:
+    needs: [prepare, publish]
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.stable == 'true' }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, pull-requests: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.builds) }}
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          name: release-plan
+          path: artifacts/release-plan
+      - name: 创建仅修改 mod.version 的补丁升版 PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINE: ${{ matrix.line }}
+        run: python3 .github/release/release.py bump
