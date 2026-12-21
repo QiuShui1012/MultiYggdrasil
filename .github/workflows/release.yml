@@ -150,7 +150,26 @@ jobs:
         with:
           distribution: zulu
           java-version: ${{ matrix.java }}
-      - uses: Anvil-Dev/dedicated-server-launch-test@2b5a1809b9d57523673eed3a92f3f58cabd72c0b
+      - uses: actions/checkout@v6
+        with:
+          repository: Anvil-Dev/dedicated-server-launch-test
+          ref: 2b5a1809b9d57523673eed3a92f3f58cabd72c0b
+          path: launch-test
+          persist-credentials: false
+      # 旧 Forge 的 NightConfig 删除未知键时会并发修改配置。上游支持禁用预填后可移除此步骤。
+      - name: 让旧版 Forge 使用默认配置
+        if: matrix.loader == 'forge' && (startsWith(matrix.game, '1.1') || matrix.game == '1.20.1')
+        shell: python
+        run: |
+          from pathlib import Path
+          action = Path('launch-test/action.yml')
+          text = action.read_text(encoding='utf-8')
+          setting = "fml.write('disableConfigWatcher=true')"
+          if text.count(setting) != 2:
+              raise RuntimeError('启动测试的 Forge 配置生成方式已变更')
+          action.write_text(text.replace(setting, "fml.write('')", 1), encoding='utf-8')
+      - name: Test dedicated server startup and shutdown
+        uses: ./launch-test
         with:
           minecraft_version: ${{ matrix.game }}
           mod_loader: ${{ matrix.loader }}
