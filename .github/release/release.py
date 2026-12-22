@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from artifacts import game_catalog, inspect, modules, notes
+from artifacts import add_source_metadata, game_catalog, inspect, modules, notes
 from common import (ANCHOR, BRANCHES, VERSION_LINE, artifact, check_plan, contents, github, mod_version,
                     output, pages, read_plan, release_type, require, require_published, summary, tag_record)
 
@@ -54,7 +54,8 @@ def prepare():
         for line, target in targets.items():
             print("读取模块配置：", BRANCHES[line], target["sha"], flush=True)
             target["modules"] = modules(target["sha"], catalog)
-        if os.environ["GENERATE_RELEASE_NOTES"] == "true":
+        plan["notes"] = os.environ.get("RELEASE_NOTES", "").rstrip("\r\n")
+        if not plan["notes"].strip() and os.environ["GENERATE_RELEASE_NOTES"] == "true":
             plan["notes"] = generate_notes(tag, targets[ANCHOR]["sha"])
         path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
     if os.environ["DRY_RUN"] == "false":
@@ -167,6 +168,9 @@ if __name__ == "__main__":
     command = sys.argv[1]
     if command == "cache":
         output("built", str(artifact("release-" + os.environ["LINE"])).lower())
+    elif command == "sources":
+        plan = read_plan()
+        add_source_metadata(Path("source/build/libs"), plan["tag"], plan["targets"][os.environ["LINE"]])
     elif command == "prepare":
         prepare()
     else:
