@@ -6,6 +6,10 @@ on:
         description: 发布标签与构建版本，不带 v（例如 1.2.0 或 1.2.0+rc.1）
         type: string
         required: true
+      release_notes:
+        description: 供 GitHub、Modrinth 和 CurseForge 使用的 Markdown 更新日志，填写时优先于自动生成
+        type: string
+        required: false
       generate_release_notes:
         description: 使用 GitHub 生成 6.x 分支的更新说明
         type: boolean
@@ -44,6 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GENERATE_RELEASE_NOTES: ${{ inputs.generate_release_notes }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: python3 .github/release/release.py prepare
       - uses: actions/upload-artifact@v7
         if: steps.plan.outputs.new == 'true'
@@ -100,6 +105,16 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash gradlew copyAllJars "-Pmod.version=$RELEASE_TAG" -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64 --no-daemon --stacktrace
           git rev-parse HEAD > build/libs/source.sha
+      - uses: actions/download-artifact@v8
+        if: steps.cache.outputs.built == 'false'
+        with:
+          name: release-plan
+          path: artifacts/release-plan
+      - name: 在源码包中记录模块和提交
+        if: steps.cache.outputs.built == 'false'
+        env:
+          LINE: ${{ matrix.line }}
+        run: python3 .github/release/release.py sources
       - uses: actions/upload-artifact@v7
         if: steps.cache.outputs.built == 'false'
         with:
