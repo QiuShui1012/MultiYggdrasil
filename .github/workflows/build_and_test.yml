@@ -54,7 +54,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         with: { distribution: jetbrains, java-version: '25' }
       - uses: gradle/actions/setup-gradle@v6
-      - uses: ./.github/actions/prepare-qualia
 
       - name: Build every module in one run
         run: bash gradlew copyAllJars -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64 --no-daemon --stacktrace
