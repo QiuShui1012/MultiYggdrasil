@@ -35,6 +35,11 @@ loom.silentMojangMappingsLicense()
 repositories {
     mavenLocal()
 
+    exclusiveContent {
+        forRepository { mavenCentral { name = 'QualiaIniCentral' } }
+        filter { includeModule 'com.qiushui1012.lib', 'qualia-ini' }
+    }
+
     maven {
         name = "NeoForge"
         url = "https://maven.neoforged.net/releases"
