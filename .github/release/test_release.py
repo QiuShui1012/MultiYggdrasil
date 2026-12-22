@@ -94,6 +94,35 @@ class ReleaseTests(unittest.TestCase):
             api.assert_called_once()
             notes.assert_called_once_with(TAG, SHA)
 
+    def test_custom_markdown_is_locked_and_shared_by_all_platforms(self):
+        markdown = "# What's new\n\n- `example`\n\n# 新更改\n\n**更新** [说明](https://example.org)"
+        refs = [{"ref": "refs/heads/" + branch, "object": {"sha": SHA}} for branch in common.BRANCHES.values()]
+        with (patch.dict(os.environ, RELEASE_NOTES=markdown + "\n", GENERATE_RELEASE_NOTES="true"),
+              patch.object(release, "artifact", side_effect=[False, True]), patch.object(release, "gh"),
+              patch.object(release, "github", return_value=refs), patch.object(release, "game_catalog"),
+              patch.object(release, "modules", return_value={}), patch.object(release, "generate_notes") as generate):
+            release.prepare()
+            os.environ["RELEASE_NOTES"] = "其他说明"
+            release.prepare()
+            generate.assert_not_called()
+        plan = json.loads(Path("plan.json").read_bytes())
+        self.assertEqual(plan["notes"], markdown)
+        module = "26.3-fabric"
+        plan["targets"]["10.x"]["modules"][module] = dict(games=["26.3"], loader="fabric")
+        jar, src = artifacts.filenames(module, TAG)
+        self.assertTrue(artifacts.notes(plan, {jar: "example"}).startswith(markdown + "\n\n|"))
+        files = {jar: Path(jar), src: Path(src)}
+        for platform in ("modrinth", "curseforge"):
+            with (self.subTest(platform=platform), patch.dict(os.environ, DRY_RUN="false", PLATFORM=platform,
+                  MODRINTH_TOKEN="example", CURSEFORGE_TOKEN="example"), patch.object(mod_sites, "read_plan", return_value=plan),
+                  patch.object(mod_sites, "inspect", return_value=([], files, {}, "digest")),
+                  patch.object(mod_sites, "tag_record", return_value={"checksum": "digest"}),
+                  patch.object(mod_sites, "require_published"), patch.object(mod_sites, platform) as publish):
+                mod_sites.run()
+                publish.assert_called_once()
+                self.assertEqual(publish.call_args.args[4]["notes"],
+                                 markdown + f"\n\nhttps://github.com/{plan['repo']}/releases/tag/{TAG}")
+
     def test_tag_must_match_run_source_and_version(self):
         record = dict(self.plan, targets={line: SHA for line in common.BRANCHES})
         for conflict in (dict(record, run="43"), dict(record, tag="1.2.1"), dict(record, targets={})):
@@ -166,9 +195,32 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(artifacts, "contents", side_effect=[settings, bad]), self.assertRaises(ValueError):
                 artifacts.modules(SHA, ["1.14.4"])
 
+    def test_identical_sources_retain_their_own_module_and_revision(self):
+        root = Path("build/libs")
+        root.mkdir(parents=True)
+        (root / "source.sha").write_text(SHA)
+        modules = {f"{game}-fabric": dict(game=game, loader="fabric", loader_version="0.20.1")
+                   for game in ("26.1.2", "26.2")}
+        target = dict(sha=SHA, modules=modules)
+        archives = {}
+        for module in modules:
+            path = root / artifacts.filenames(module, TAG)[1]
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("Example.java", b"class Example {}")
+            archives[module] = path
+        artifacts.add_source_metadata(root, TAG, target)
+        self.assertEqual(len({common.digest(path) for path in archives.values()}), 2)
+        for module, path in archives.items():
+            with zipfile.ZipFile(path) as archive:
+                self.assertEqual(archive.read("Example.java"), b"class Example {}")
+                info = json.loads(archive.read(artifacts.SOURCE_METADATA))
+                self.assertEqual(info, dict(modules[module], module=module, version=TAG, commit=SHA))
+        with self.assertRaises(ValueError):
+            artifacts.add_source_metadata(root, TAG, target)
+
     def test_verification_detects_source_drift_and_bad_jar_metadata(self):
         module = "1.16.5-fabric"
-        config = dict(game="1.16.5", games=["1.16.5"], loader="fabric", java="11")
+        config = dict(game="1.16.5", games=["1.16.5"], loader="fabric", loader_version="0.18.4", java="11")
         plan = dict(self.plan, targets={"2.x-4.x": dict(sha=SHA, modules={module: config})})
         root = Path("artifacts/release-2.x-4.x")
         root.mkdir(parents=True)
@@ -180,6 +232,9 @@ class ReleaseTests(unittest.TestCase):
             archive.writestr(artifacts.MAIN_CLASS, bytes.fromhex("cafebabe0000003c"))
         with zipfile.ZipFile(root / src, "w") as archive:
             archive.writestr("Example.java", b"class Example {}")
+        with self.assertRaisesRegex(ValueError, "源码包构建记录"):
+            artifacts.inspect(plan)
+        artifacts.add_source_metadata(root, TAG, plan["targets"]["2.x-4.x"])
         tests, _, _, checksum = artifacts.inspect(plan)
         self.assertEqual(tests[0]["java"], "16")
         self.assertEqual(tests[0]["checksum"], common.digest(root / jar))
