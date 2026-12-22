@@ -69,6 +69,26 @@ def filenames(module, version):
     return stem + ".jar", stem + "-sources.jar"
 
 
+SOURCE_METADATA = "META-INF/multiyggdrasil-build.json"
+
+
+def source_metadata(module, version, commit, config):
+    return dict(module=module, version=version, commit=commit, game=config["game"],
+                loader=config["loader"], loader_version=config["loader_version"])
+
+
+def add_source_metadata(folder, version, target):
+    require((folder / "source.sha").read_text().strip() == target["sha"], "源码包与发布提交不一致")
+    for module, config in target["modules"].items():
+        require(re.fullmatch(MODULE, module), f"非法模块名称：{module}")
+        path = folder / filenames(module, version)[1]
+        metadata = source_metadata(module, version, target["sha"], config)
+        # 多个游戏版本可以共用源码，随包保留适用版本和构建提交，方便下载者定位对应代码。
+        with path.open("r+b") as stream, zipfile.ZipFile(stream, "a") as archive:
+            require(SOURCE_METADATA not in archive.namelist(), f"源码包已包含构建记录：{path}")
+            archive.writestr(zipfile.ZipInfo(SOURCE_METADATA), json.dumps(metadata, sort_keys=True) + "\n")
+
+
 def check_jar(path, config, tag):
     with zipfile.ZipFile(path) as jar:
         if config["loader"] == "fabric":
@@ -101,6 +121,9 @@ def inspect(plan):
             java = check_jar(folder / jar, config, plan["tag"])
             with zipfile.ZipFile(folder / sources) as archive:
                 require(any(n.endswith(".java") for n in archive.namelist()), f"源码包为空：{sources}")
+                require(archive.namelist().count(SOURCE_METADATA) == 1 and
+                        json.loads(archive.read(SOURCE_METADATA)) == source_metadata(module, plan["tag"], target["sha"], config),
+                        f"源码包构建记录与发布计划不一致：{sources}")
             files[jar], files[sources] = folder / jar, folder / sources
             tests.append(dict(config, line=line, module=module, jar=jar, java=java))
     hashes = {name: digest(path) for name, path in files.items()}
