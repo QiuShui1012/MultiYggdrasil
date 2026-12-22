@@ -7,7 +7,6 @@ on:
       - 'dev/**'
     paths:
       - .github/workflows/**
-      - .github/actions/prepare-qualia/**
       - .github/release/**
       - src/**
       - versions/**
