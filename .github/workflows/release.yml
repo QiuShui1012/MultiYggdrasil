@@ -89,8 +89,6 @@ jobs:
         with: { distribution: jetbrains, java-version: '25' }
       - uses: gradle/actions/setup-gradle@v6
         if: steps.cache.outputs.built == 'false'
-      - uses: ./.github/actions/prepare-qualia
-        if: steps.cache.outputs.built == 'false'
       - name: 按指定版本一次构建分支内全部模块
         if: steps.cache.outputs.built == 'false'
         working-directory: source
